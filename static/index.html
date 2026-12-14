@@ -113,7 +113,10 @@
               </div>
 
               <div class="form-group">
-                <label>التصنيف</label>
+                <div class="label-row">
+                  <label>التصنيف</label>
+                  <button id="btn-add-category" type="button" class="btn-link">+ تصنيف</button>
+                </div>
                 <div id="category-pills" class="pills-grid" role="radiogroup" aria-label="التصنيف"></div>
               </div>
 
@@ -136,6 +139,11 @@
                 <input id="expense-spent-at" type="datetime-local" class="num" />
               </div>
 
+              <div class="form-group">
+                <label for="expense-receipt">صورة الفاتورة (اختياري)</label>
+                <input id="expense-receipt" type="file" accept="image/*" capture="environment" class="file-input" />
+              </div>
+
               <p id="expense-error" class="error-msg hidden" role="alert"></p>
               <p id="expense-success" class="success-msg hidden"></p>
               <button type="submit" class="btn-primary">تسجيل المصروف</button>
@@ -144,7 +152,13 @@
 
           <!-- Today's Expenses List -->
           <section class="card">
-            <h2 class="card-title">مصروفات اليوم</h2>
+            <div class="card-header-row">
+              <h2 class="card-title">مصروفات اليوم</h2>
+              <label class="filter-toggle">
+                <input id="filter-receipts-only" type="checkbox" />
+                <span>الفواتير فقط</span>
+              </label>
+            </div>
             <ul id="today-expenses-list" class="expenses-list"></ul>
             <p id="today-expenses-empty" class="empty-hint">لا توجد مصروفات مسجلة اليوم.</p>
           </section>
@@ -188,11 +202,16 @@
           </div>
         </div>
 
-        <!-- Tab: Settings (placeholder for Ticket 04/05) -->
+        <!-- Tab: Settings -->
         <div id="tab-panel-settings" class="tab-panel hidden">
           <div class="card">
-            <h2 class="card-title">الإعدادات</h2>
-            <p class="empty-hint">التصنيفات والمظهر وإشعارات المتصفح.</p>
+            <h2 class="card-title">إدارة التصنيفات</h2>
+            <form id="add-category-form" class="inline-form">
+              <input id="new-category-name" type="text" placeholder="اسم التصنيف الجديد..." maxlength="40" required />
+              <button type="submit" class="btn-primary btn-sm">إضافة</button>
+            </form>
+            <p id="category-error" class="error-msg hidden" role="alert"></p>
+            <ul id="categories-manage-list" class="categories-manage-list"></ul>
           </div>
         </div>
       </main>
@@ -250,9 +269,27 @@
               <option value="تحويل">تحويل</option>
             </select>
           </div>
+          <div class="form-group">
+            <label for="edit-expense-receipt">استبدال / إرفاق الفاتورة (اختياري)</label>
+            <input id="edit-expense-receipt" type="file" accept="image/*" capture="environment" class="file-input" />
+            <button id="btn-delete-edit-receipt" type="button" class="btn-link danger hidden">حذف الفاتورة الحالية</button>
+          </div>
           <p id="edit-expense-error" class="error-msg hidden" role="alert"></p>
           <button type="submit" class="btn-primary">حفظ التعديل</button>
         </form>
+      </div>
+    </div>
+
+    <!-- Receipt Viewer Modal -->
+    <div id="receipt-viewer-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card receipt-modal-card">
+        <div class="modal-header">
+          <h2>صورة الفاتورة</h2>
+          <button id="btn-close-receipt-viewer" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
+        </div>
+        <div class="receipt-viewer-body">
+          <img id="receipt-viewer-img" src="" alt="صورة الفاتورة" class="receipt-viewer-img" />
+        </div>
       </div>
     </div>
 

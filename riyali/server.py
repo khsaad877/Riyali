@@ -1,5 +1,6 @@
 """Standard-library HTTP server for Riyali."""
 
+import base64
 import json
 import mimetypes
 import os
@@ -19,13 +20,23 @@ from riyali.auth import (
 from riyali.db import get_connection, init_db
 from riyali.expenses import (
     ExpenseError,
+    create_category,
     create_expense,
+    delete_category,
     delete_expense,
     get_daily_status,
     get_past_days,
     get_summaries,
+    list_categories,
     set_daily_limit,
     update_expense,
+)
+from riyali.receipts import (
+    MAX_RECEIPT_BYTES,
+    delete_receipt,
+    get_receipt_file,
+    remove_receipt_file,
+    save_receipt,
 )
 
 SESSION_COOKIE_NAME = "riyali_session"
@@ -37,9 +48,17 @@ DEFAULT_STATIC_DIR = os.path.join(
 class RiyaliHTTPServer(ThreadingHTTPServer):
     """HTTP server carrying database path and static directory configuration."""
 
-    def __init__(self, server_address, RequestHandlerClass, db_path: str, static_dir: str):
+    def __init__(
+        self,
+        server_address,
+        RequestHandlerClass,
+        db_path: str,
+        static_dir: str,
+        receipts_dir: str,
+    ):
         self.db_path = db_path
         self.static_dir = static_dir
+        self.receipts_dir = receipts_dir
         super().__init__(server_address, RequestHandlerClass)
 
 
@@ -157,6 +176,43 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == "/api/categories":
+            conn = get_connection(self.server.db_path)
+            try:
+                user = self._require_user(conn)
+                if user is not None:
+                    self._send_json(200, {"categories": list_categories(conn, user["id"])})
+            finally:
+                conn.close()
+            return
+
+        if path.startswith("/api/receipts/"):
+            raw_id = path[len("/api/receipts/"):]
+            if not raw_id.isdigit():
+                self._send_json(404, {"error": "المسار غير موجود"})
+                return
+            conn = get_connection(self.server.db_path)
+            try:
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                abs_path, mime_type = get_receipt_file(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id)
+                )
+                with open(abs_path, "rb") as handle:
+                    data = handle.read()
+                self.send_response(200)
+                self.send_header("Content-Type", mime_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=3600")
+                self.end_headers()
+                self.wfile.write(data)
+            except ExpenseError as exc:
+                self._send_json(exc.status_code, {"error": exc.message})
+            finally:
+                conn.close()
+            return
+
         self._send_json(404, {"error": "المسار غير موجود"})
 
     def do_POST(self):
@@ -229,6 +285,21 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(201, {"expense": expense})
                 return
 
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                image_bytes = self._read_receipt_bytes()
+                result = save_receipt(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
+                )
+                self._send_json(200, result)
+                return
+
             if path.startswith("/api/expenses/"):
                 raw_id = path[len("/api/expenses/"):]
                 if not raw_id.isdigit():
@@ -250,11 +321,61 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"expense": expense})
                 return
 
+            if path == "/api/categories":
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                cat = create_category(conn, user["id"], body.get("name", ""))
+                self._send_json(201, {"category": cat})
+                return
+
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                image_bytes = self._read_receipt_bytes()
+                result = save_receipt(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
+                )
+                self._send_json(200, result)
+                return
+
             self._send_json(404, {"error": "المسار غير موجود"})
         except (AuthError, ExpenseError) as exc:
             self._send_json(exc.status_code, {"error": exc.message})
         finally:
             conn.close()
+
+    def _read_receipt_bytes(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or "0")
+        if length <= 0:
+            raise ExpenseError("ملف الفاتورة فارغ", 400)
+        # Allow base64 JSON overhead (~1.37x) when Content-Type is JSON
+        content_type = (self.headers.get("Content-Type") or "").lower()
+        max_body = MAX_RECEIPT_BYTES * 2 if "application/json" in content_type else MAX_RECEIPT_BYTES
+        if length > max_body:
+            raise ExpenseError("حجم الفاتورة يتجاوز الحد المسموح (5 ميجابايت)", 400)
+        raw = self.rfile.read(length)
+        if "application/json" in content_type:
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise ExpenseError("بيانات JSON غير صالحة", 400)
+            b64 = data.get("image_base64", "")
+            if not isinstance(b64, str) or not b64.strip():
+                raise ExpenseError("ملف الفاتورة فارغ", 400)
+            if "," in b64 and b64.strip().startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                return base64.b64decode(b64, validate=True)
+            except Exception:
+                raise ExpenseError("صيغة base64 غير صالحة", 400)
+        return raw
 
     def do_DELETE(self):
         parsed = urlparse(self.path)
@@ -262,6 +383,33 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
 
         conn = get_connection(self.server.db_path)
         try:
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                delete_receipt(conn, self.server.receipts_dir, user["id"], int(raw_id))
+                self._send_json(200, {"ok": True})
+                return
+
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                image_bytes = self._read_receipt_bytes()
+                result = save_receipt(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
+                )
+                self._send_json(200, result)
+                return
+
             if path.startswith("/api/expenses/"):
                 raw_id = path[len("/api/expenses/"):]
                 if not raw_id.isdigit():
@@ -270,7 +418,20 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 user = self._require_user(conn)
                 if user is None:
                     return
-                delete_expense(conn, user["id"], int(raw_id))
+                old_receipt = delete_expense(conn, user["id"], int(raw_id))
+                remove_receipt_file(self.server.receipts_dir, old_receipt)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path.startswith("/api/categories/"):
+                raw_id = path[len("/api/categories/"):]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                delete_category(conn, user["id"], int(raw_id))
                 self._send_json(200, {"ok": True})
                 return
 
@@ -299,6 +460,21 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"daily_limit": daily_limit})
                 return
 
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                image_bytes = self._read_receipt_bytes()
+                result = save_receipt(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
+                )
+                self._send_json(200, result)
+                return
+
             if path.startswith("/api/expenses/"):
                 raw_id = path[len("/api/expenses/"):]
                 if not raw_id.isdigit():
@@ -320,11 +496,61 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"expense": expense})
                 return
 
+            if path == "/api/categories":
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                cat = create_category(conn, user["id"], body.get("name", ""))
+                self._send_json(201, {"category": cat})
+                return
+
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                image_bytes = self._read_receipt_bytes()
+                result = save_receipt(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
+                )
+                self._send_json(200, result)
+                return
+
             self._send_json(404, {"error": "المسار غير موجود"})
         except (AuthError, ExpenseError) as exc:
             self._send_json(exc.status_code, {"error": exc.message})
         finally:
             conn.close()
+
+    def _read_receipt_bytes(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or "0")
+        if length <= 0:
+            raise ExpenseError("ملف الفاتورة فارغ", 400)
+        # Allow base64 JSON overhead (~1.37x) when Content-Type is JSON
+        content_type = (self.headers.get("Content-Type") or "").lower()
+        max_body = MAX_RECEIPT_BYTES * 2 if "application/json" in content_type else MAX_RECEIPT_BYTES
+        if length > max_body:
+            raise ExpenseError("حجم الفاتورة يتجاوز الحد المسموح (5 ميجابايت)", 400)
+        raw = self.rfile.read(length)
+        if "application/json" in content_type:
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise ExpenseError("بيانات JSON غير صالحة", 400)
+            b64 = data.get("image_base64", "")
+            if not isinstance(b64, str) or not b64.strip():
+                raise ExpenseError("ملف الفاتورة فارغ", 400)
+            if "," in b64 and b64.strip().startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            try:
+                return base64.b64decode(b64, validate=True)
+            except Exception:
+                raise ExpenseError("صيغة base64 غير صالحة", 400)
+        return raw
 
     def do_DELETE(self):
         parsed = urlparse(self.path)
@@ -332,6 +558,33 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
 
         conn = get_connection(self.server.db_path)
         try:
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                delete_receipt(conn, self.server.receipts_dir, user["id"], int(raw_id))
+                self._send_json(200, {"ok": True})
+                return
+
+            if path.startswith("/api/expenses/") and path.endswith("/receipt"):
+                raw_id = path[len("/api/expenses/"):-len("/receipt")]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                image_bytes = self._read_receipt_bytes()
+                result = save_receipt(
+                    conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
+                )
+                self._send_json(200, result)
+                return
+
             if path.startswith("/api/expenses/"):
                 raw_id = path[len("/api/expenses/"):]
                 if not raw_id.isdigit():
@@ -340,7 +593,20 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 user = self._require_user(conn)
                 if user is None:
                     return
-                delete_expense(conn, user["id"], int(raw_id))
+                old_receipt = delete_expense(conn, user["id"], int(raw_id))
+                remove_receipt_file(self.server.receipts_dir, old_receipt)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path.startswith("/api/categories/"):
+                raw_id = path[len("/api/categories/"):]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                delete_category(conn, user["id"], int(raw_id))
                 self._send_json(200, {"ok": True})
                 return
 
@@ -355,7 +621,18 @@ def create_server(
     address=("127.0.0.1", 8000),
     db_path: str = "data/riyali.db",
     static_dir: str = DEFAULT_STATIC_DIR,
+    receipts_dir: Optional[str] = None,
 ) -> RiyaliHTTPServer:
     """Initialize the database and return a configured RiyaliHTTPServer."""
     init_db(db_path)
-    return RiyaliHTTPServer(address, RiyaliRequestHandler, db_path=db_path, static_dir=static_dir)
+    resolved_receipts_dir = receipts_dir or os.path.join(
+        os.path.dirname(os.path.abspath(db_path)), "receipts"
+    )
+    os.makedirs(resolved_receipts_dir, exist_ok=True)
+    return RiyaliHTTPServer(
+        address,
+        RiyaliRequestHandler,
+        db_path=db_path,
+        static_dir=static_dir,
+        receipts_dir=resolved_receipts_dir,
+    )

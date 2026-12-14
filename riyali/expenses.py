@@ -136,6 +136,14 @@ def _compute_limit_status(spent_halalas: int, daily_limit_halalas: int) -> str:
     return "safe"
 
 
+def _format_expense_row(row) -> dict:
+    item = dict(row)
+    has_receipt = bool(item.pop("receipt_path", None))
+    item["has_receipt"] = has_receipt
+    item["receipt_url"] = f"/api/receipts/{item['id']}" if has_receipt else None
+    return item
+
+
 def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> dict:
     """Return spent_today_halalas, effective daily limit, threshold status, today's expenses, and categories."""
     day = target_date or date.today().isoformat()
@@ -147,7 +155,7 @@ def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> d
     rows = conn.execute(
         """
         SELECT e.id, e.amount_halalas, e.category_id, c.name AS category_name,
-               e.payment_method, e.spent_at, e.created_at
+               e.payment_method, e.spent_at, e.created_at, e.receipt_path
         FROM expenses e
         JOIN categories c ON c.id = e.category_id
         WHERE e.user_id = ? AND substr(e.spent_at, 1, 10) = ?
@@ -156,7 +164,7 @@ def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> d
         (user_id, day),
     ).fetchall()
 
-    today_expenses = [dict(r) for r in rows]
+    today_expenses = [_format_expense_row(r) for r in rows]
     spent_today_halalas = sum(item["amount_halalas"] for item in today_expenses)
     daily_limit_halalas = get_effective_daily_limit(conn, user_id, day)
 
@@ -245,15 +253,20 @@ def update_expense(
     }
 
 
-def delete_expense(conn, user_id: int, expense_id: int) -> None:
-    """Delete an expense owned by user_id."""
-    cursor = conn.execute(
+def delete_expense(conn, user_id: int, expense_id: int) -> Optional[str]:
+    """Delete an expense owned by user_id and return its receipt_path if any."""
+    row = conn.execute(
+        "SELECT receipt_path FROM expenses WHERE id = ? AND user_id = ?",
+        (expense_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise ExpenseError("المصروف غير موجود", 404)
+    conn.execute(
         "DELETE FROM expenses WHERE id = ? AND user_id = ?",
         (expense_id, user_id),
     )
     conn.commit()
-    if cursor.rowcount == 0:
-        raise ExpenseError("المصروف غير موجود", 404)
+    return row["receipt_path"]
 
 
 def get_summaries(conn, user_id: int, target_date: Optional[str] = None) -> dict:
@@ -332,7 +345,7 @@ def get_past_days(conn, user_id: int, target_date: Optional[str] = None) -> dict
     rows = conn.execute(
         """
         SELECT e.id, e.amount_halalas, e.category_id, c.name AS category_name,
-               e.payment_method, e.spent_at, e.created_at
+               e.payment_method, e.spent_at, e.created_at, e.receipt_path
         FROM expenses e
         JOIN categories c ON c.id = e.category_id
         WHERE e.user_id = ? AND substr(e.spent_at, 1, 10) < ?
@@ -343,7 +356,7 @@ def get_past_days(conn, user_id: int, target_date: Optional[str] = None) -> dict
 
     days_map = {}
     for row in rows:
-        item = dict(row)
+        item = _format_expense_row(row)
         d = item["spent_at"][:10]
         if d not in days_map:
             days_map[d] = []
@@ -365,3 +378,79 @@ def get_past_days(conn, user_id: int, target_date: Optional[str] = None) -> dict
         )
 
     return {"days": days_list}
+
+
+def list_categories(conn, user_id: int) -> list:
+    """Return all categories for user_id ordered by default/sort_order."""
+    rows = conn.execute(
+        """
+        SELECT id, name, is_default, sort_order
+        FROM categories
+        WHERE user_id = ?
+        ORDER BY is_default DESC, sort_order ASC, id ASC
+        """,
+        (user_id,),
+    ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "name": r["name"],
+            "is_default": bool(r["is_default"]),
+            "sort_order": r["sort_order"],
+        }
+        for r in rows
+    ]
+
+
+def create_category(conn, user_id: int, name: str) -> dict:
+    """Create a custom (non-default) category for user_id."""
+    clean = str(name or "").strip()
+    if not clean or len(clean) > 40:
+        raise ExpenseError("اسم التصنيف يجب أن يكون بين 1 و 40 حرفاً", 400)
+
+    existing = conn.execute(
+        "SELECT id FROM categories WHERE user_id = ? AND name = ?",
+        (user_id, clean),
+    ).fetchone()
+    if existing is not None:
+        raise ExpenseError("التصنيف موجود مسبقاً", 400)
+
+    cursor = conn.execute(
+        """
+        INSERT INTO categories (user_id, name, is_default, sort_order)
+        VALUES (?, ?, 0, 100)
+        """,
+        (user_id, clean),
+    )
+    conn.commit()
+    return {
+        "id": cursor.lastrowid,
+        "name": clean,
+        "is_default": False,
+        "sort_order": 100,
+    }
+
+
+def delete_category(conn, user_id: int, category_id: int) -> None:
+    """Delete a custom category owned by user_id if it is not default and has no expenses."""
+    row = conn.execute(
+        "SELECT id, is_default FROM categories WHERE id = ? AND user_id = ?",
+        (category_id, user_id),
+    ).fetchone()
+    if row is None:
+        raise ExpenseError("التصنيف غير موجود", 404)
+    if row["is_default"]:
+        raise ExpenseError("لا يمكن حذف التصنيف الأساسي", 400)
+
+    in_use = conn.execute(
+        "SELECT COUNT(*) AS cnt FROM expenses WHERE user_id = ? AND category_id = ?",
+        (user_id, category_id),
+    ).fetchone()
+    if in_use["cnt"] > 0:
+        raise ExpenseError("لا يمكن حذف تصنيف مرتبط بمصروفات قائمة", 400)
+
+    conn.execute(
+        "DELETE FROM categories WHERE id = ? AND user_id = ?",
+        (category_id, user_id),
+    )
+    conn.commit()

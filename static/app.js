@@ -182,6 +182,7 @@
   }
 
   function renderCategories(categories) {
+    renderCategoriesManageList(categories);
     categoryPillsEl.innerHTML = "";
     if (!categories.length) return;
     if (!selectedCategoryId || !categories.some((c) => c.id === selectedCategoryId)) {
@@ -209,21 +210,37 @@
         <span class="expense-cat">${item.category_name}</span>
         <span class="expense-sub">${item.payment_method} • <span class="num">${timePart}</span></span>
         <div class="expense-actions">
+          ${item.has_receipt ? '<button type="button" class="btn-receipt">الفاتورة</button>' : ""}
           <button type="button" class="btn-secondary btn-xs btn-edit-expense">تعديل</button>
           <button type="button" class="btn-danger-outline btn-xs btn-delete-expense">حذف</button>
         </div>
       </div>
       <span class="expense-amt num">${formatHalalas(item.amount_halalas)} ريال</span>
     `;
+    const receiptBtn = li.querySelector(".btn-receipt");
+    if (receiptBtn) {
+      receiptBtn.addEventListener("click", () => openReceiptViewer(item.id));
+    }
     li.querySelector(".btn-edit-expense").addEventListener("click", () => openEditExpenseModal(item));
     li.querySelector(".btn-delete-expense").addEventListener("click", () => handleDeleteExpense(item.id));
     return li;
   }
 
+  let cachedTodayExpenses = [];
+  const filterReceiptsOnlyCheckbox = document.getElementById("filter-receipts-only");
+  if (filterReceiptsOnlyCheckbox) {
+    filterReceiptsOnlyCheckbox.addEventListener("change", () => {
+      renderTodayExpenses(cachedTodayExpenses);
+    });
+  }
+
   function renderTodayExpenses(expenses) {
+    cachedTodayExpenses = expenses;
+    const onlyReceipts = filterReceiptsOnlyCheckbox && filterReceiptsOnlyCheckbox.checked;
+    const filtered = onlyReceipts ? expenses.filter((item) => item.has_receipt) : expenses;
     todayExpensesListEl.innerHTML = "";
-    todayExpensesEmptyEl.classList.toggle("hidden", expenses.length > 0);
-    expenses.forEach((item) => {
+    todayExpensesEmptyEl.classList.toggle("hidden", filtered.length > 0);
+    filtered.forEach((item) => {
       todayExpensesListEl.appendChild(createExpenseItemElement(item));
     });
   }
@@ -344,12 +361,47 @@
   const editExpenseAmountInput = document.getElementById("edit-expense-amount");
   const editExpenseCategorySelect = document.getElementById("edit-expense-category");
   const editExpenseMethodSelect = document.getElementById("edit-expense-method");
+  const editExpenseReceiptInput = document.getElementById("edit-expense-receipt");
+  const btnDeleteEditReceipt = document.getElementById("btn-delete-edit-receipt");
   const editExpenseError = document.getElementById("edit-expense-error");
+
+  const receiptViewerModal = document.getElementById("receipt-viewer-modal");
+  const receiptViewerImg = document.getElementById("receipt-viewer-img");
+  const btnCloseReceiptViewer = document.getElementById("btn-close-receipt-viewer");
+
+  function openReceiptViewer(expenseId) {
+    receiptViewerImg.src = `/api/receipts/${expenseId}?t=${Date.now()}`;
+    receiptViewerModal.classList.remove("hidden");
+  }
+
+  if (btnCloseReceiptViewer) {
+    btnCloseReceiptViewer.addEventListener("click", () => {
+      receiptViewerModal.classList.add("hidden");
+      receiptViewerImg.src = "";
+    });
+  }
+
+  async function uploadReceiptFile(expenseId, file) {
+    const res = await fetch(`/api/expenses/${expenseId}/receipt`, {
+      method: "POST",
+      headers: { "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "تعذر رفع الفاتورة");
+    }
+    return data;
+  }
 
   function openEditExpenseModal(item) {
     editExpenseError.classList.add("hidden");
     editExpenseIdInput.value = item.id;
     editExpenseAmountInput.value = formatHalalas(item.amount_halalas);
+    if (editExpenseReceiptInput) editExpenseReceiptInput.value = "";
+    if (btnDeleteEditReceipt) {
+      btnDeleteEditReceipt.classList.toggle("hidden", !item.has_receipt);
+    }
     editExpenseCategorySelect.innerHTML = "";
     cachedCategories.forEach((cat) => {
       const opt = document.createElement("option");
@@ -385,6 +437,9 @@
           payment_method: editExpenseMethodSelect.value,
         }),
       });
+      if (editExpenseReceiptInput && editExpenseReceiptInput.files && editExpenseReceiptInput.files[0]) {
+        await uploadReceiptFile(id, editExpenseReceiptInput.files[0]);
+      }
       editExpenseModal.classList.add("hidden");
       await refreshAllData();
     } catch (err) {
@@ -437,10 +492,15 @@
     }
 
     try {
-      await api("/api/expenses", {
+      const created = await api("/api/expenses", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      const receiptInput = document.getElementById("expense-receipt");
+      if (receiptInput && receiptInput.files && receiptInput.files[0]) {
+        await uploadReceiptFile(created.expense.id, receiptInput.files[0]);
+        receiptInput.value = "";
+      }
       expenseAmountInput.value = "";
       expenseSuccessEl.textContent = "تم تسجيل المصروف";
       expenseSuccessEl.classList.remove("hidden");
@@ -493,4 +553,80 @@
       });
     });
   });
+
+  if (btnDeleteEditReceipt) {
+    btnDeleteEditReceipt.addEventListener("click", async () => {
+      const id = editExpenseIdInput.value;
+      try {
+        await api(`/api/expenses/${id}/receipt`, { method: "DELETE" });
+        btnDeleteEditReceipt.classList.add("hidden");
+        await refreshAllData();
+      } catch (err) {
+        editExpenseError.textContent = err.message;
+        editExpenseError.classList.remove("hidden");
+      }
+    });
+  }
+
+  const btnAddCategory = document.getElementById("btn-add-category");
+  const addCategoryForm = document.getElementById("add-category-form");
+  const newCategoryNameInput = document.getElementById("new-category-name");
+  const categoryErrorEl = document.getElementById("category-error");
+  const categoriesManageList = document.getElementById("categories-manage-list");
+
+  function renderCategoriesManageList(categories) {
+    if (!categoriesManageList) return;
+    categoriesManageList.innerHTML = "";
+    categories.forEach((cat) => {
+      const li = document.createElement("li");
+      li.className = "categories-manage-item";
+      li.innerHTML = `<span>${cat.name}</span>`;
+      if (!cat.is_default) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-danger-outline btn-xs";
+        delBtn.textContent = "حذف";
+        delBtn.addEventListener("click", async () => {
+          categoryErrorEl.classList.add("hidden");
+          try {
+            await api(`/api/categories/${cat.id}`, { method: "DELETE" });
+            await refreshAllData();
+          } catch (err) {
+            categoryErrorEl.textContent = err.message;
+            categoryErrorEl.classList.remove("hidden");
+          }
+        });
+        li.appendChild(delBtn);
+      }
+      categoriesManageList.appendChild(li);
+    });
+  }
+
+  if (btnAddCategory) {
+    btnAddCategory.addEventListener("click", () => {
+      const settingsBtn = document.querySelector('.bottom-nav-btn[data-tab="settings"]');
+      if (settingsBtn) settingsBtn.click();
+      if (newCategoryNameInput) newCategoryNameInput.focus();
+    });
+  }
+
+  if (addCategoryForm) {
+    addCategoryForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      categoryErrorEl.classList.add("hidden");
+      const name = newCategoryNameInput.value.trim();
+      if (!name) return;
+      try {
+        await api("/api/categories", {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+        newCategoryNameInput.value = "";
+        await refreshAllData();
+      } catch (err) {
+        categoryErrorEl.textContent = err.message;
+        categoryErrorEl.classList.remove("hidden");
+      }
+    });
+  }
 })();

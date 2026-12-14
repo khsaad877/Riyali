@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS expenses (
     payment_method TEXT NOT NULL CHECK (payment_method IN ('كاش', 'بطاقة', 'تحويل')),
     spent_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    receipt_path TEXT,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (category_id) REFERENCES categories(id)
 );
@@ -87,6 +88,12 @@ def init_db(db_path: str) -> None:
     conn = get_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(expenses)").fetchall()
+        }
+        if "receipt_path" not in cols:
+            conn.execute("ALTER TABLE expenses ADD COLUMN receipt_path TEXT")
         conn.commit()
     finally:
         conn.close()
