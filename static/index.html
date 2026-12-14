@@ -4,6 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ريالي — إدارة المصروفات الشخصية</title>
+  <meta name="theme-color" content="#221BFB" />
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Markazi+Text:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -59,6 +62,15 @@
           <strong class="num"><span id="header-daily-average">0.00</span> ريال</strong>
         </div>
         <div class="header-actions">
+          <select id="theme-select" class="btn-secondary" aria-label="اختيار الثيم">
+            <option value="rajhi">الافتراضي (الراجحي)</option>
+            <option value="500">500 ريال</option>
+            <option value="100">100 ريال</option>
+            <option value="50">50 ريال</option>
+            <option value="10">10 ريال</option>
+            <option value="5">5 ريال</option>
+          </select>
+          <button id="btn-dark-mode" type="button" class="btn-secondary" aria-pressed="false">الوضع الداكن</button>
           <button id="btn-open-password" type="button" class="btn-secondary">تغيير كلمة المرور</button>
           <button id="btn-logout" type="button" class="btn-outline">تسجيل الخروج</button>
         </div>
@@ -318,5 +330,12 @@
   </div>
 
   <script src="/static/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/static/sw.js").catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>

@@ -629,4 +629,55 @@
       }
     });
   }
+
+  const themeSelectEl = document.getElementById("theme-select");
+  const btnDarkModeEl = document.getElementById("btn-dark-mode");
+
+  function applyThemePreferences(theme, darkMode) {
+    const safeTheme = theme || "rajhi";
+    const isDark = Boolean(darkMode);
+    document.documentElement.dataset.theme = safeTheme;
+    document.documentElement.dataset.mode = isDark ? "dark" : "light";
+    if (themeSelectEl) themeSelectEl.value = safeTheme;
+    if (btnDarkModeEl) {
+      btnDarkModeEl.setAttribute("aria-pressed", isDark ? "true" : "false");
+      btnDarkModeEl.textContent = isDark ? "الوضع الفاتح" : "الوضع الداكن";
+    }
+  }
+
+  async function persistPreferences(theme, darkMode) {
+    applyThemePreferences(theme, darkMode);
+    try {
+      await api("/api/preferences", {
+        method: "PUT",
+        body: JSON.stringify({ theme, dark_mode: Boolean(darkMode) }),
+      });
+    } catch (_) {
+      // Ignore network errors; state will resync on next load
+    }
+  }
+
+  if (themeSelectEl) {
+    themeSelectEl.addEventListener("change", () => {
+      const isDark = document.documentElement.dataset.mode === "dark";
+      persistPreferences(themeSelectEl.value, isDark);
+    });
+  }
+
+  if (btnDarkModeEl) {
+    btnDarkModeEl.addEventListener("click", () => {
+      const currentTheme = document.documentElement.dataset.theme || "rajhi";
+      const nextDark = document.documentElement.dataset.mode !== "dark";
+      persistPreferences(currentTheme, nextDark);
+    });
+  }
+
+  // Sync theme preferences on initial load if already authenticated
+  api("/api/auth/me")
+    .then((data) => {
+      if (data && data.user) {
+        applyThemePreferences(data.user.theme, data.user.dark_mode);
+      }
+    })
+    .catch(() => {});
 })();

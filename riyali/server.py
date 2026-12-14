@@ -16,6 +16,7 @@ from riyali.auth import (
     login_user,
     logout_session,
     register_user,
+    update_user_preferences,
 )
 from riyali.db import get_connection, init_db
 from riyali.expenses import (
@@ -122,11 +123,14 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
             self.send_error(404, "Not Found")
             return
 
-        content_type, _ = mimetypes.guess_type(target)
-        if content_type is None:
-            content_type = "application/octet-stream"
-        if content_type.startswith("text/") or content_type == "application/javascript":
-            content_type = f"{content_type}; charset=utf-8"
+        if target.endswith(".webmanifest"):
+            content_type = "application/manifest+json; charset=utf-8"
+        else:
+            content_type, _ = mimetypes.guess_type(target)
+            if content_type is None:
+                content_type = "application/octet-stream"
+            if content_type.startswith("text/") or content_type == "application/javascript":
+                content_type = f"{content_type}; charset=utf-8"
 
         with open(target, "rb") as f:
             data = f.read()
@@ -345,6 +349,17 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, result)
                 return
 
+            if path == "/api/preferences":
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                updated_user = update_user_preferences(
+                    conn, user["id"], body.get("theme"), body.get("dark_mode")
+                )
+                self._send_json(200, {"user": updated_user})
+                return
+
             self._send_json(404, {"error": "المسار غير موجود"})
         except (AuthError, ExpenseError) as exc:
             self._send_json(exc.status_code, {"error": exc.message})
@@ -518,6 +533,17 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
                 )
                 self._send_json(200, result)
+                return
+
+            if path == "/api/preferences":
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                updated_user = update_user_preferences(
+                    conn, user["id"], body.get("theme"), body.get("dark_mode")
+                )
+                self._send_json(200, {"user": updated_user})
                 return
 
             self._send_json(404, {"error": "المسار غير موجود"})

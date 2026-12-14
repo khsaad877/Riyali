@@ -11,6 +11,8 @@ from riyali.db import DEFAULT_CATEGORIES, DEFAULT_DAILY_LIMIT_HALALAS
 
 PBKDF2_ITERATIONS = 100_000
 SESSION_TTL_DAYS = 30
+DEFAULT_THEME = "rajhi"
+VALID_THEMES = ("rajhi", "500", "100", "50", "10", "5")
 
 
 class AuthError(Exception):
@@ -89,14 +91,19 @@ def register_user(conn: sqlite3.Connection, username: str, password: str) -> tup
 
     token = _create_session(conn, user_id)
     conn.commit()
-    return {"id": user_id, "username": clean_username}, token
+    return {
+        "id": user_id,
+        "username": clean_username,
+        "theme": DEFAULT_THEME,
+        "dark_mode": False,
+    }, token
 
 
 def login_user(conn: sqlite3.Connection, username: str, password: str) -> tuple:
     """Authenticate user credentials and return (user_dict, session_token)."""
     clean_username = (username or "").strip()
     row = conn.execute(
-        "SELECT id, username, password_hash, password_salt FROM users WHERE username = ?",
+        "SELECT id, username, password_hash, password_salt, theme, dark_mode FROM users WHERE username = ?",
         (clean_username,),
     ).fetchone()
 
@@ -105,7 +112,12 @@ def login_user(conn: sqlite3.Connection, username: str, password: str) -> tuple:
 
     token = _create_session(conn, row["id"])
     conn.commit()
-    return {"id": row["id"], "username": row["username"]}, token
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "theme": row["theme"],
+        "dark_mode": bool(row["dark_mode"]),
+    }, token
 
 
 def get_session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional[dict]:
@@ -114,7 +126,7 @@ def get_session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional
         return None
     row = conn.execute(
         """
-        SELECT u.id, u.username, s.expires_at
+        SELECT u.id, u.username, u.theme, u.dark_mode, s.expires_at
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.token = ?
@@ -130,7 +142,12 @@ def get_session_user(conn: sqlite3.Connection, token: Optional[str]) -> Optional
         conn.commit()
         return None
 
-    return {"id": row["id"], "username": row["username"]}
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "theme": row["theme"],
+        "dark_mode": bool(row["dark_mode"]),
+    }
 
 
 def logout_session(conn: sqlite3.Connection, token: Optional[str]) -> None:
@@ -166,3 +183,34 @@ def change_password(
         (new_hash, new_salt, user_id),
     )
     conn.commit()
+
+
+def update_user_preferences(
+    conn: sqlite3.Connection,
+    user_id: int,
+    theme: object,
+    dark_mode: object,
+) -> dict:
+    """Validate and persist theme and dark_mode preferences for a user."""
+    if not isinstance(theme, str) or theme not in VALID_THEMES:
+        raise AuthError("الثيم المحدد غير صالح", 400)
+    if not isinstance(dark_mode, bool):
+        raise AuthError("قيمة الوضع الداكن يجب أن تكون منطقية", 400)
+
+    conn.execute(
+        "UPDATE users SET theme = ?, dark_mode = ? WHERE id = ?",
+        (theme, 1 if dark_mode else 0, user_id),
+    )
+    conn.commit()
+    row = conn.execute(
+        "SELECT id, username, theme, dark_mode FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    if row is None:
+        raise AuthError("المستخدم غير موجود", 404)
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "theme": row["theme"],
+        "dark_mode": bool(row["dark_mode"]),
+    }
