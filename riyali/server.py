@@ -20,8 +20,12 @@ from riyali.db import get_connection, init_db
 from riyali.expenses import (
     ExpenseError,
     create_expense,
+    delete_expense,
     get_daily_status,
+    get_past_days,
+    get_summaries,
     set_daily_limit,
+    update_expense,
 )
 
 SESSION_COOKIE_NAME = "riyali_session"
@@ -133,15 +137,20 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
-        if path == "/api/daily-status":
+        if path in ("/api/daily-status", "/api/summaries", "/api/past-days"):
             conn = get_connection(self.server.db_path)
             try:
                 user = self._require_user(conn)
                 if user is not None:
                     qs = parse_qs(parsed.query)
                     target_date = qs.get("date", [None])[0]
-                    status_payload = get_daily_status(conn, user["id"], target_date)
-                    self._send_json(200, status_payload)
+                    if path == "/api/daily-status":
+                        payload = get_daily_status(conn, user["id"], target_date)
+                    elif path == "/api/summaries":
+                        payload = get_summaries(conn, user["id"], target_date)
+                    else:
+                        payload = get_past_days(conn, user["id"], target_date)
+                    self._send_json(200, payload)
             except ExpenseError as exc:
                 self._send_json(exc.status_code, {"error": exc.message})
             finally:
@@ -220,6 +229,51 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(201, {"expense": expense})
                 return
 
+            if path.startswith("/api/expenses/"):
+                raw_id = path[len("/api/expenses/"):]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                expense = update_expense(
+                    conn,
+                    user["id"],
+                    int(raw_id),
+                    body.get("amount_halalas"),
+                    body.get("category_id"),
+                    body.get("payment_method", ""),
+                    body.get("spent_at"),
+                )
+                self._send_json(200, {"expense": expense})
+                return
+
+            self._send_json(404, {"error": "المسار غير موجود"})
+        except (AuthError, ExpenseError) as exc:
+            self._send_json(exc.status_code, {"error": exc.message})
+        finally:
+            conn.close()
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        conn = get_connection(self.server.db_path)
+        try:
+            if path.startswith("/api/expenses/"):
+                raw_id = path[len("/api/expenses/"):]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                delete_expense(conn, user["id"], int(raw_id))
+                self._send_json(200, {"ok": True})
+                return
+
             self._send_json(404, {"error": "المسار غير موجود"})
         except (AuthError, ExpenseError) as exc:
             self._send_json(exc.status_code, {"error": exc.message})
@@ -243,6 +297,51 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                     body.get("daily_limit_halalas"),
                 )
                 self._send_json(200, {"daily_limit": daily_limit})
+                return
+
+            if path.startswith("/api/expenses/"):
+                raw_id = path[len("/api/expenses/"):]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                expense = update_expense(
+                    conn,
+                    user["id"],
+                    int(raw_id),
+                    body.get("amount_halalas"),
+                    body.get("category_id"),
+                    body.get("payment_method", ""),
+                    body.get("spent_at"),
+                )
+                self._send_json(200, {"expense": expense})
+                return
+
+            self._send_json(404, {"error": "المسار غير موجود"})
+        except (AuthError, ExpenseError) as exc:
+            self._send_json(exc.status_code, {"error": exc.message})
+        finally:
+            conn.close()
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        conn = get_connection(self.server.db_path)
+        try:
+            if path.startswith("/api/expenses/"):
+                raw_id = path[len("/api/expenses/"):]
+                if not raw_id.isdigit():
+                    self._send_json(404, {"error": "المسار غير موجود"})
+                    return
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                delete_expense(conn, user["id"], int(raw_id))
+                self._send_json(200, {"ok": True})
                 return
 
             self._send_json(404, {"error": "المسار غير موجود"})

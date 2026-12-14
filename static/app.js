@@ -41,6 +41,8 @@
     authView.classList.add("hidden");
     homeView.classList.remove("hidden");
     loadDailyStatus();
+    loadSummaries();
+    loadPastDays();
   }
 
   function setAuthMode(mode) {
@@ -198,22 +200,38 @@
     });
   }
 
+  function createExpenseItemElement(item) {
+    const li = document.createElement("li");
+    li.className = "expense-item";
+    const timePart = (item.spent_at || "").slice(11, 16);
+    li.innerHTML = `
+      <div class="expense-meta">
+        <span class="expense-cat">${item.category_name}</span>
+        <span class="expense-sub">${item.payment_method} • <span class="num">${timePart}</span></span>
+        <div class="expense-actions">
+          <button type="button" class="btn-secondary btn-xs btn-edit-expense">تعديل</button>
+          <button type="button" class="btn-danger-outline btn-xs btn-delete-expense">حذف</button>
+        </div>
+      </div>
+      <span class="expense-amt num">${formatHalalas(item.amount_halalas)} ريال</span>
+    `;
+    li.querySelector(".btn-edit-expense").addEventListener("click", () => openEditExpenseModal(item));
+    li.querySelector(".btn-delete-expense").addEventListener("click", () => handleDeleteExpense(item.id));
+    return li;
+  }
+
   function renderTodayExpenses(expenses) {
     todayExpensesListEl.innerHTML = "";
     todayExpensesEmptyEl.classList.toggle("hidden", expenses.length > 0);
     expenses.forEach((item) => {
-      const li = document.createElement("li");
-      li.className = "expense-item";
-      const timePart = (item.spent_at || "").slice(11, 16);
-      li.innerHTML = `
-        <div class="expense-meta">
-          <span class="expense-cat">${item.category_name}</span>
-          <span class="expense-sub">${item.payment_method} • <span class="num">${timePart}</span></span>
-        </div>
-        <span class="expense-amt num">${formatHalalas(item.amount_halalas)} ريال</span>
-      `;
-      todayExpensesListEl.appendChild(li);
+      todayExpensesListEl.appendChild(createExpenseItemElement(item));
     });
+  }
+
+  let cachedCategories = [];
+
+  async function refreshAllData() {
+    await Promise.all([loadDailyStatus(), loadSummaries(), loadPastDays()]);
   }
 
   async function loadDailyStatus() {
@@ -238,11 +256,151 @@
       }
 
       maybeNotifyThreshold(data.status, data.percentage);
-      renderCategories(data.categories || []);
+      cachedCategories = data.categories || [];
+      renderCategories(cachedCategories);
       renderTodayExpenses(data.today_expenses || []);
     } catch {
       // Ignore if session expired
     }
+  }
+
+  async function loadSummaries() {
+    try {
+      const data = await api("/api/summaries");
+      document.getElementById("header-daily-average").textContent = formatHalalas(data.daily_average_halalas);
+      document.getElementById("sum-today").textContent = formatHalalas(data.today_total_halalas);
+      document.getElementById("sum-month").textContent = formatHalalas(data.month_total_halalas);
+      document.getElementById("sum-year").textContent = formatHalalas(data.year_total_halalas);
+
+      const catList = document.getElementById("summary-categories");
+      catList.innerHTML = "";
+      (data.by_category || []).forEach((c) => {
+        const li = document.createElement("li");
+        li.className = "breakdown-item";
+        li.innerHTML = `<span>${c.category_name}</span><strong class="num">${formatHalalas(c.total_halalas)} ريال</strong>`;
+        catList.appendChild(li);
+      });
+
+      const methodList = document.getElementById("summary-methods");
+      methodList.innerHTML = "";
+      (data.by_payment_method || []).forEach((m) => {
+        const li = document.createElement("li");
+        li.className = "breakdown-item";
+        li.innerHTML = `<span>${m.payment_method}</span><strong class="num">${formatHalalas(m.total_halalas)} ريال</strong>`;
+        methodList.appendChild(li);
+      });
+    } catch {
+      // Ignore if session expired
+    }
+  }
+
+  async function loadPastDays() {
+    try {
+      const data = await api("/api/past-days");
+      const listEl = document.getElementById("past-days-list");
+      const emptyEl = document.getElementById("past-days-empty");
+      const days = data.days || [];
+      listEl.innerHTML = "";
+      emptyEl.classList.toggle("hidden", days.length > 0);
+
+      days.forEach((day) => {
+        const card = document.createElement("div");
+        card.className = "past-day-card";
+
+        const headerBtn = document.createElement("button");
+        headerBtn.type = "button";
+        headerBtn.className = "past-day-header";
+        headerBtn.innerHTML = `
+          <span><span class="past-day-status ${day.status}"></span><span class="num">${day.date}</span></span>
+          <span class="num">${formatHalalas(day.total_halalas)} / ${formatHalalas(day.daily_limit_halalas)} ريال</span>
+        `;
+
+        const itemsWrap = document.createElement("div");
+        itemsWrap.className = "past-day-items hidden";
+        const ul = document.createElement("ul");
+        ul.className = "expenses-list";
+        (day.items || []).forEach((item) => {
+          ul.appendChild(createExpenseItemElement(item));
+        });
+        itemsWrap.appendChild(ul);
+
+        headerBtn.addEventListener("click", () => {
+          itemsWrap.classList.toggle("hidden");
+        });
+
+        card.appendChild(headerBtn);
+        card.appendChild(itemsWrap);
+        listEl.appendChild(card);
+      });
+    } catch {
+      // Ignore if session expired
+    }
+  }
+
+  const editExpenseModal = document.getElementById("edit-expense-modal");
+  const btnCloseEditExpense = document.getElementById("btn-close-edit-expense");
+  const editExpenseForm = document.getElementById("edit-expense-form");
+  const editExpenseIdInput = document.getElementById("edit-expense-id");
+  const editExpenseAmountInput = document.getElementById("edit-expense-amount");
+  const editExpenseCategorySelect = document.getElementById("edit-expense-category");
+  const editExpenseMethodSelect = document.getElementById("edit-expense-method");
+  const editExpenseError = document.getElementById("edit-expense-error");
+
+  function openEditExpenseModal(item) {
+    editExpenseError.classList.add("hidden");
+    editExpenseIdInput.value = item.id;
+    editExpenseAmountInput.value = formatHalalas(item.amount_halalas);
+    editExpenseCategorySelect.innerHTML = "";
+    cachedCategories.forEach((cat) => {
+      const opt = document.createElement("option");
+      opt.value = cat.id;
+      opt.textContent = cat.name;
+      if (cat.id === item.category_id) opt.selected = true;
+      editExpenseCategorySelect.appendChild(opt);
+    });
+    editExpenseMethodSelect.value = item.payment_method;
+    editExpenseModal.classList.remove("hidden");
+  }
+
+  btnCloseEditExpense.addEventListener("click", () => {
+    editExpenseModal.classList.add("hidden");
+  });
+
+  editExpenseForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    editExpenseError.classList.add("hidden");
+    const amountHalalas = parseSarToHalalas(editExpenseAmountInput.value);
+    if (!amountHalalas) {
+      editExpenseError.textContent = "أدخل مبلغاً صحيحاً بالريال";
+      editExpenseError.classList.remove("hidden");
+      return;
+    }
+    const id = editExpenseIdInput.value;
+    try {
+      await api(`/api/expenses/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          amount_halalas: amountHalalas,
+          category_id: Number(editExpenseCategorySelect.value),
+          payment_method: editExpenseMethodSelect.value,
+        }),
+      });
+      editExpenseModal.classList.add("hidden");
+      await refreshAllData();
+    } catch (err) {
+      editExpenseError.textContent = err.message;
+      editExpenseError.classList.remove("hidden");
+    }
+  });
+
+  async function handleDeleteExpense(id) {
+    try {
+      await api(`/api/expenses/${id}`, { method: "DELETE" });
+      await refreshAllData();
+    } catch {
+      // Ignore
+    }
+  }
   }
 
   paymentPillsEl.querySelectorAll(".pill-btn").forEach((btn) => {
@@ -286,7 +444,7 @@
       expenseAmountInput.value = "";
       expenseSuccessEl.textContent = "تم تسجيل المصروف";
       expenseSuccessEl.classList.remove("hidden");
-      await loadDailyStatus();
+      await refreshAllData();
     } catch (err) {
       expenseErrorEl.textContent = err.message;
       expenseErrorEl.classList.remove("hidden");
@@ -318,7 +476,7 @@
         body: JSON.stringify({ daily_limit_halalas: limitHalalas }),
       });
       limitModal.classList.add("hidden");
-      await loadDailyStatus();
+      await refreshAllData();
     } catch (err) {
       limitErrorEl.textContent = err.message;
       limitErrorEl.classList.remove("hidden");

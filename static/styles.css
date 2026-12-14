@@ -559,3 +559,109 @@ body {
   font-weight: 700;
   background: #eff6ff;
 }
+
+/* Ticket 03: Daily Average, Past Days, Summaries & Expense Edit/Delete */
+.header-avg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--bg-soft, #f1f5f9);
+  padding: 0.35rem 0.75rem;
+  border-radius: 10px;
+  font-size: 0.9rem;
+}
+.header-avg-label {
+  font-size: 0.75rem;
+  color: var(--muted, #64748b);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+}
+.summary-box {
+  background: var(--bg-soft, #f8fafc);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  padding: 0.75rem;
+  text-align: center;
+}
+.summary-label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted, #64748b);
+}
+.summary-val {
+  font-size: 1.1rem;
+}
+
+.breakdown-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.breakdown-item {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+}
+
+.past-days-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.past-day-card {
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.past-day-header {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.75rem 1rem;
+  background: var(--bg-soft, #f8fafc);
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 1rem;
+  text-align: right;
+}
+.past-day-status {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-left: 0.5rem;
+}
+.past-day-status.safe { background: #16a34a; }
+.past-day-status.near_limit { background: #d97706; }
+.past-day-status.exceeded { background: #dc2626; }
+.past-day-items {
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--border, #e2e8f0);
+}
+
+.expense-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.25rem;
+}
+.btn-xs {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.8rem;
+  border-radius: 6px;
+}
+.btn-danger-outline {
+  background: transparent;
+  border: 1px solid #dc2626;
+  color: #dc2626;
+  cursor: pointer;
+}

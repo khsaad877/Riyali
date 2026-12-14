@@ -54,6 +54,10 @@
             <p class="header-user">مرحباً، <span id="header-username"></span></p>
           </div>
         </div>
+        <div class="header-avg">
+          <span class="header-avg-label">متوسط الصرف اليومي</span>
+          <strong class="num"><span id="header-daily-average">0.00</span> ريال</strong>
+        </div>
         <div class="header-actions">
           <button id="btn-open-password" type="button" class="btn-secondary">تغيير كلمة المرور</button>
           <button id="btn-logout" type="button" class="btn-outline">تسجيل الخروج</button>
@@ -146,11 +150,41 @@
           </section>
         </div>
 
-        <!-- Tab: Past Days (placeholder for Ticket 03) -->
+        <!-- Tab: Past Days -->
         <div id="tab-panel-history" class="tab-panel hidden">
           <div class="card">
             <h2 class="card-title">الأيام السابقة</h2>
-            <p class="empty-hint">سيتوفر سجل الأيام السابقة وملخص الصرف قريباً.</p>
+            <div id="past-days-list" class="past-days-list"></div>
+            <p id="past-days-empty" class="empty-hint">لا توجد أيام سابقة مسجلة.</p>
+          </div>
+        </div>
+
+        <!-- Tab: Spending Summary -->
+        <div id="tab-panel-summary" class="tab-panel hidden">
+          <div class="card">
+            <h2 class="card-title">ملخص الصرف</h2>
+            <div class="summary-grid">
+              <div class="summary-box">
+                <span class="summary-label">اليوم</span>
+                <strong class="num summary-val"><span id="sum-today">0.00</span> ريال</strong>
+              </div>
+              <div class="summary-box">
+                <span class="summary-label">الشهر الحالي</span>
+                <strong class="num summary-val"><span id="sum-month">0.00</span> ريال</strong>
+              </div>
+              <div class="summary-box">
+                <span class="summary-label">السنة الحالية</span>
+                <strong class="num summary-val"><span id="sum-year">0.00</span> ريال</strong>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3 class="card-title">توزيع التصنيفات (الشهر الحالي)</h3>
+            <ul id="summary-categories" class="breakdown-list"></ul>
+          </div>
+          <div class="card">
+            <h3 class="card-title">توزيع طرق الدفع (الشهر الحالي)</h3>
+            <ul id="summary-methods" class="breakdown-list"></ul>
           </div>
         </div>
 
@@ -167,6 +201,7 @@
       <nav class="bottom-nav" aria-label="التنقل الرئيسي">
         <button type="button" class="bottom-nav-btn active" data-tab="home">الرئيسية</button>
         <button type="button" class="bottom-nav-btn" data-tab="history">الأيام السابقة</button>
+        <button type="button" class="bottom-nav-btn" data-tab="summary">الملخص</button>
         <button type="button" class="bottom-nav-btn" data-tab="settings">الإعدادات</button>
       </nav>
     </section>
@@ -186,6 +221,37 @@
           </div>
           <p id="limit-error" class="error-msg hidden" role="alert"></p>
           <button type="submit" class="btn-primary">حفظ الحد اليومي</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Edit Expense Modal -->
+    <div id="edit-expense-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>تعديل المصروف</h2>
+          <button id="btn-close-edit-expense" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
+        </div>
+        <form id="edit-expense-form" class="auth-form">
+          <input id="edit-expense-id" type="hidden" />
+          <div class="form-group">
+            <label for="edit-expense-amount">المبلغ (ريال)</label>
+            <input id="edit-expense-amount" type="text" inputmode="decimal" class="num" required />
+          </div>
+          <div class="form-group">
+            <label for="edit-expense-category">التصنيف</label>
+            <select id="edit-expense-category" required></select>
+          </div>
+          <div class="form-group">
+            <label for="edit-expense-method">طريقة الدفع</label>
+            <select id="edit-expense-method" required>
+              <option value="بطاقة">بطاقة</option>
+              <option value="كاش">كاش</option>
+              <option value="تحويل">تحويل</option>
+            </select>
+          </div>
+          <p id="edit-expense-error" class="error-msg hidden" role="alert"></p>
+          <button type="submit" class="btn-primary">حفظ التعديل</button>
         </form>
       </div>
     </div>

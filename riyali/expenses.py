@@ -128,6 +128,14 @@ def set_daily_limit(
     }
 
 
+def _compute_limit_status(spent_halalas: int, daily_limit_halalas: int) -> str:
+    if spent_halalas >= daily_limit_halalas:
+        return "exceeded"
+    if spent_halalas * 100 >= daily_limit_halalas * 80:
+        return "near_limit"
+    return "safe"
+
+
 def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> dict:
     """Return spent_today_halalas, effective daily limit, threshold status, today's expenses, and categories."""
     day = target_date or date.today().isoformat()
@@ -157,12 +165,7 @@ def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> d
     else:
         percentage = 0.0
 
-    if spent_today_halalas >= daily_limit_halalas:
-        status = "exceeded"
-    elif spent_today_halalas * 100 >= daily_limit_halalas * 80:
-        status = "near_limit"
-    else:
-        status = "safe"
+    status = _compute_limit_status(spent_today_halalas, daily_limit_halalas)
 
     cat_rows = conn.execute(
         """
@@ -183,3 +186,182 @@ def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> d
         "today_expenses": today_expenses,
         "categories": [dict(c) for c in cat_rows],
     }
+
+
+def update_expense(
+    conn,
+    user_id: int,
+    expense_id: int,
+    amount_halalas,
+    category_id,
+    payment_method: str,
+    spent_at: Optional[str] = None,
+) -> dict:
+    """Update an existing expense owned by user_id."""
+    existing = conn.execute(
+        "SELECT id, spent_at, created_at FROM expenses WHERE id = ? AND user_id = ?",
+        (expense_id, user_id),
+    ).fetchone()
+    if existing is None:
+        raise ExpenseError("المصروف غير موجود", 404)
+
+    amount = _validate_positive_int(amount_halalas, "المبلغ")
+    cat_id = _validate_positive_int(category_id, "التصنيف")
+    if payment_method not in PAYMENT_METHODS:
+        raise ExpenseError("طريقة الدفع غير صالحة", 400)
+
+    cat_row = conn.execute(
+        "SELECT id, name FROM categories WHERE id = ? AND user_id = ?",
+        (cat_id, user_id),
+    ).fetchone()
+    if cat_row is None:
+        raise ExpenseError("التصنيف غير موجود", 400)
+
+    spent_at_iso = (
+        _normalize_spent_at(spent_at)
+        if spent_at is not None and str(spent_at).strip() != ""
+        else existing["spent_at"]
+    )
+
+    conn.execute(
+        """
+        UPDATE expenses
+        SET amount_halalas = ?, category_id = ?, payment_method = ?, spent_at = ?
+        WHERE id = ? AND user_id = ?
+        """,
+        (amount, cat_id, payment_method, spent_at_iso, expense_id, user_id),
+    )
+    conn.commit()
+
+    return {
+        "id": expense_id,
+        "user_id": user_id,
+        "amount_halalas": amount,
+        "category_id": cat_id,
+        "category_name": cat_row["name"],
+        "payment_method": payment_method,
+        "spent_at": spent_at_iso,
+        "created_at": existing["created_at"],
+    }
+
+
+def delete_expense(conn, user_id: int, expense_id: int) -> None:
+    """Delete an expense owned by user_id."""
+    cursor = conn.execute(
+        "DELETE FROM expenses WHERE id = ? AND user_id = ?",
+        (expense_id, user_id),
+    )
+    conn.commit()
+    if cursor.rowcount == 0:
+        raise ExpenseError("المصروف غير موجود", 404)
+
+
+def get_summaries(conn, user_id: int, target_date: Optional[str] = None) -> dict:
+    """Return today/month/year totals, active-day daily average, and category/payment breakdowns."""
+    day = target_date or date.today().isoformat()
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ExpenseError("صيغة التاريخ غير صالحة", 400)
+
+    month_prefix = day[:7]
+    year_prefix = day[:4]
+
+    totals_row = conn.execute(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN substr(spent_at, 1, 10) = ? THEN amount_halalas ELSE 0 END), 0) AS today_total,
+            COALESCE(SUM(CASE WHEN substr(spent_at, 1, 7) = ? THEN amount_halalas ELSE 0 END), 0) AS month_total,
+            COALESCE(SUM(CASE WHEN substr(spent_at, 1, 4) = ? THEN amount_halalas ELSE 0 END), 0) AS year_total,
+            COUNT(DISTINCT CASE WHEN substr(spent_at, 1, 7) = ? THEN substr(spent_at, 1, 10) END) AS active_days
+        FROM expenses
+        WHERE user_id = ? AND substr(spent_at, 1, 4) = ?
+        """,
+        (day, month_prefix, year_prefix, month_prefix, user_id, year_prefix),
+    ).fetchone()
+
+    today_total = int(totals_row["today_total"])
+    month_total = int(totals_row["month_total"])
+    year_total = int(totals_row["year_total"])
+    active_days = int(totals_row["active_days"])
+    daily_average = round(month_total / active_days) if active_days > 0 else 0
+
+    cat_rows = conn.execute(
+        """
+        SELECT e.category_id, c.name AS category_name, SUM(e.amount_halalas) AS total_halalas
+        FROM expenses e
+        JOIN categories c ON c.id = e.category_id
+        WHERE e.user_id = ? AND substr(e.spent_at, 1, 7) = ?
+        GROUP BY e.category_id, c.name
+        ORDER BY total_halalas DESC
+        """,
+        (user_id, month_prefix),
+    ).fetchall()
+
+    method_rows = conn.execute(
+        """
+        SELECT payment_method, SUM(amount_halalas) AS total_halalas
+        FROM expenses
+        WHERE user_id = ? AND substr(spent_at, 1, 7) = ?
+        GROUP BY payment_method
+        ORDER BY total_halalas DESC
+        """,
+        (user_id, month_prefix),
+    ).fetchall()
+
+    return {
+        "date": day,
+        "today_total_halalas": today_total,
+        "month_total_halalas": month_total,
+        "year_total_halalas": year_total,
+        "active_days": active_days,
+        "daily_average_halalas": daily_average,
+        "by_category": [dict(r) for r in cat_rows],
+        "by_payment_method": [dict(r) for r in method_rows],
+    }
+
+
+def get_past_days(conn, user_id: int, target_date: Optional[str] = None) -> dict:
+    """Return past days (date < today) ordered newest-first with historical limit status and items."""
+    day = target_date or date.today().isoformat()
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ExpenseError("صيغة التاريخ غير صالحة", 400)
+
+    rows = conn.execute(
+        """
+        SELECT e.id, e.amount_halalas, e.category_id, c.name AS category_name,
+               e.payment_method, e.spent_at, e.created_at
+        FROM expenses e
+        JOIN categories c ON c.id = e.category_id
+        WHERE e.user_id = ? AND substr(e.spent_at, 1, 10) < ?
+        ORDER BY substr(e.spent_at, 1, 10) DESC, e.spent_at DESC, e.id DESC
+        """,
+        (user_id, day),
+    ).fetchall()
+
+    days_map = {}
+    for row in rows:
+        item = dict(row)
+        d = item["spent_at"][:10]
+        if d not in days_map:
+            days_map[d] = []
+        days_map[d].append(item)
+
+    days_list = []
+    for d in sorted(days_map.keys(), reverse=True):
+        items = days_map[d]
+        total_halalas = sum(i["amount_halalas"] for i in items)
+        limit_halalas = get_effective_daily_limit(conn, user_id, d)
+        days_list.append(
+            {
+                "date": d,
+                "total_halalas": total_halalas,
+                "daily_limit_halalas": limit_halalas,
+                "status": _compute_limit_status(total_halalas, limit_halalas),
+                "items": items,
+            }
+        )
+
+    return {"days": days_list}
