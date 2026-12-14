@@ -1,0 +1,185 @@
+"""Expense recording, effective-dated daily limits, and daily status logic."""
+
+from datetime import date, datetime, timezone
+from typing import Optional
+
+from riyali.db import DEFAULT_DAILY_LIMIT_HALALAS
+
+PAYMENT_METHODS = ("كاش", "بطاقة", "تحويل")
+
+
+class ExpenseError(Exception):
+    """Domain/validation error for expense and daily limit operations."""
+
+    def __init__(self, message: str, status_code: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+
+
+def _validate_positive_int(value, field_label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ExpenseError(f"{field_label} يجب أن يكون رقماً صحيحاً موجباً", 400)
+    return value
+
+
+def _normalize_spent_at(spent_at: Optional[str]) -> str:
+    if spent_at is None or str(spent_at).strip() == "":
+        return datetime.now().replace(microsecond=0).isoformat()
+    raw = str(spent_at).strip()
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise ExpenseError("صيغة تاريخ ووقت المصروف غير صالحة", 400)
+    return parsed.replace(microsecond=0).isoformat()
+
+
+def create_expense(
+    conn,
+    user_id: int,
+    amount_halalas,
+    category_id,
+    payment_method: str,
+    spent_at: Optional[str] = None,
+) -> dict:
+    """Validate and insert a new expense for the given user."""
+    amount = _validate_positive_int(amount_halalas, "المبلغ")
+    cat_id = _validate_positive_int(category_id, "التصنيف")
+
+    if payment_method not in PAYMENT_METHODS:
+        raise ExpenseError("طريقة الدفع غير صالحة", 400)
+
+    cat_row = conn.execute(
+        "SELECT id, name FROM categories WHERE id = ? AND user_id = ?",
+        (cat_id, user_id),
+    ).fetchone()
+    if cat_row is None:
+        raise ExpenseError("التصنيف غير موجود", 400)
+
+    spent_at_iso = _normalize_spent_at(spent_at)
+    created_at_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+    cursor = conn.execute(
+        """
+        INSERT INTO expenses (user_id, amount_halalas, category_id, payment_method, spent_at, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (user_id, amount, cat_id, payment_method, spent_at_iso, created_at_iso),
+    )
+    conn.commit()
+
+    return {
+        "id": cursor.lastrowid,
+        "user_id": user_id,
+        "amount_halalas": amount,
+        "category_id": cat_id,
+        "category_name": cat_row["name"],
+        "payment_method": payment_method,
+        "spent_at": spent_at_iso,
+        "created_at": created_at_iso,
+    }
+
+
+def get_effective_daily_limit(conn, user_id: int, target_date: str) -> int:
+    """Return the daily limit in halalas effective on target_date (YYYY-MM-DD)."""
+    row = conn.execute(
+        """
+        SELECT daily_limit_halalas
+        FROM daily_limits
+        WHERE user_id = ? AND effective_date <= ?
+        ORDER BY effective_date DESC
+        LIMIT 1
+        """,
+        (user_id, target_date),
+    ).fetchone()
+    if row is None:
+        return DEFAULT_DAILY_LIMIT_HALALAS
+    return int(row["daily_limit_halalas"])
+
+
+def set_daily_limit(
+    conn,
+    user_id: int,
+    daily_limit_halalas,
+    effective_date: Optional[str] = None,
+) -> dict:
+    """Set or update the user's daily limit starting from effective_date (defaults to today)."""
+    limit_halalas = _validate_positive_int(daily_limit_halalas, "الحد اليومي")
+    eff_date = effective_date or date.today().isoformat()
+    try:
+        date.fromisoformat(eff_date)
+    except ValueError:
+        raise ExpenseError("صيغة التاريخ غير صالحة", 400)
+
+    now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    conn.execute(
+        """
+        INSERT INTO daily_limits (user_id, effective_date, daily_limit_halalas, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, effective_date)
+        DO UPDATE SET daily_limit_halalas = excluded.daily_limit_halalas
+        """,
+        (user_id, eff_date, limit_halalas, now_iso),
+    )
+    conn.commit()
+    return {
+        "effective_date": eff_date,
+        "daily_limit_halalas": limit_halalas,
+    }
+
+
+def get_daily_status(conn, user_id: int, target_date: Optional[str] = None) -> dict:
+    """Return spent_today_halalas, effective daily limit, threshold status, today's expenses, and categories."""
+    day = target_date or date.today().isoformat()
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ExpenseError("صيغة التاريخ غير صالحة", 400)
+
+    rows = conn.execute(
+        """
+        SELECT e.id, e.amount_halalas, e.category_id, c.name AS category_name,
+               e.payment_method, e.spent_at, e.created_at
+        FROM expenses e
+        JOIN categories c ON c.id = e.category_id
+        WHERE e.user_id = ? AND substr(e.spent_at, 1, 10) = ?
+        ORDER BY e.spent_at DESC, e.id DESC
+        """,
+        (user_id, day),
+    ).fetchall()
+
+    today_expenses = [dict(r) for r in rows]
+    spent_today_halalas = sum(item["amount_halalas"] for item in today_expenses)
+    daily_limit_halalas = get_effective_daily_limit(conn, user_id, day)
+
+    if daily_limit_halalas > 0:
+        percentage = round((spent_today_halalas / daily_limit_halalas) * 100, 1)
+    else:
+        percentage = 0.0
+
+    if spent_today_halalas >= daily_limit_halalas:
+        status = "exceeded"
+    elif spent_today_halalas * 100 >= daily_limit_halalas * 80:
+        status = "near_limit"
+    else:
+        status = "safe"
+
+    cat_rows = conn.execute(
+        """
+        SELECT id, name, is_default, sort_order
+        FROM categories
+        WHERE user_id = ?
+        ORDER BY sort_order ASC, id ASC
+        """,
+        (user_id,),
+    ).fetchall()
+
+    return {
+        "date": day,
+        "spent_today_halalas": spent_today_halalas,
+        "daily_limit_halalas": daily_limit_halalas,
+        "percentage": percentage,
+        "status": status,
+        "today_expenses": today_expenses,
+        "categories": [dict(c) for c in cat_rows],
+    }

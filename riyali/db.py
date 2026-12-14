@@ -54,6 +54,20 @@ CREATE TABLE IF NOT EXISTS categories (
     UNIQUE (user_id, name),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    amount_halalas INTEGER NOT NULL,
+    category_id INTEGER NOT NULL,
+    payment_method TEXT NOT NULL CHECK (payment_method IN ('كاش', 'بطاقة', 'تحويل')),
+    spent_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (category_id) REFERENCES categories(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_user_spent_at ON expenses(user_id, spent_at);
 """
 
 

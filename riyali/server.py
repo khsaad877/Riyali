@@ -6,7 +6,7 @@ import os
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from riyali.auth import (
     AuthError,
@@ -17,6 +17,12 @@ from riyali.auth import (
     register_user,
 )
 from riyali.db import get_connection, init_db
+from riyali.expenses import (
+    ExpenseError,
+    create_expense,
+    get_daily_status,
+    set_daily_limit,
+)
 
 SESSION_COOKIE_NAME = "riyali_session"
 DEFAULT_STATIC_DIR = os.path.join(
@@ -127,6 +133,21 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == "/api/daily-status":
+            conn = get_connection(self.server.db_path)
+            try:
+                user = self._require_user(conn)
+                if user is not None:
+                    qs = parse_qs(parsed.query)
+                    target_date = qs.get("date", [None])[0]
+                    status_payload = get_daily_status(conn, user["id"], target_date)
+                    self._send_json(200, status_payload)
+            except ExpenseError as exc:
+                self._send_json(exc.status_code, {"error": exc.message})
+            finally:
+                conn.close()
+            return
+
         self._send_json(404, {"error": "المسار غير موجود"})
 
     def do_POST(self):
@@ -183,8 +204,49 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True})
                 return
 
+            if path == "/api/expenses":
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                expense = create_expense(
+                    conn,
+                    user["id"],
+                    body.get("amount_halalas"),
+                    body.get("category_id"),
+                    body.get("payment_method", ""),
+                    body.get("spent_at"),
+                )
+                self._send_json(201, {"expense": expense})
+                return
+
             self._send_json(404, {"error": "المسار غير موجود"})
-        except AuthError as exc:
+        except (AuthError, ExpenseError) as exc:
+            self._send_json(exc.status_code, {"error": exc.message})
+        finally:
+            conn.close()
+
+    def do_PUT(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        conn = get_connection(self.server.db_path)
+        try:
+            if path == "/api/daily-limit":
+                user = self._require_user(conn)
+                if user is None:
+                    return
+                body = self._read_json_body()
+                daily_limit = set_daily_limit(
+                    conn,
+                    user["id"],
+                    body.get("daily_limit_halalas"),
+                )
+                self._send_json(200, {"daily_limit": daily_limit})
+                return
+
+            self._send_json(404, {"error": "المسار غير موجود"})
+        except (AuthError, ExpenseError) as exc:
             self._send_json(exc.status_code, {"error": exc.message})
         finally:
             conn.close()

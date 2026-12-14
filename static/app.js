@@ -40,6 +40,7 @@
     headerUsername.textContent = user.username;
     authView.classList.add("hidden");
     homeView.classList.remove("hidden");
+    loadDailyStatus();
   }
 
   function setAuthMode(mode) {
@@ -120,4 +121,218 @@
   }
 
   init();
+
+  // --- Quick Entry, Daily Limit & Bottom Nav ---
+  const spentTodayEl = document.getElementById("spent-today-amount");
+  const dailyLimitEl = document.getElementById("daily-limit-amount");
+  const progressBarEl = document.getElementById("limit-progress-bar");
+  const limitPctEl = document.getElementById("limit-percentage");
+  const alertBadgeEl = document.getElementById("limit-alert-badge");
+
+  const quickEntryForm = document.getElementById("quick-entry-form");
+  const expenseAmountInput = document.getElementById("expense-amount");
+  const categoryPillsEl = document.getElementById("category-pills");
+  const paymentPillsEl = document.getElementById("payment-pills");
+  const btnToggleDatetime = document.getElementById("btn-toggle-datetime");
+  const manualDatetimeWrap = document.getElementById("manual-datetime-wrap");
+  const expenseSpentAtInput = document.getElementById("expense-spent-at");
+  const expenseErrorEl = document.getElementById("expense-error");
+  const expenseSuccessEl = document.getElementById("expense-success");
+  const todayExpensesListEl = document.getElementById("today-expenses-list");
+  const todayExpensesEmptyEl = document.getElementById("today-expenses-empty");
+
+  const btnEditLimit = document.getElementById("btn-edit-limit");
+  const limitModal = document.getElementById("limit-modal");
+  const btnCloseLimit = document.getElementById("btn-close-limit");
+  const limitForm = document.getElementById("limit-form");
+  const newDailyLimitInput = document.getElementById("new-daily-limit");
+  const limitErrorEl = document.getElementById("limit-error");
+
+  let selectedCategoryId = null;
+  let selectedPaymentMethod = "بطاقة";
+  let lastAlertStatus = "safe";
+
+  function formatHalalas(halalas) {
+    return (Number(halalas || 0) / 100).toFixed(2);
+  }
+
+  function parseSarToHalalas(raw) {
+    const normalized = String(raw || "").trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(normalized)) {
+      return null;
+    }
+    const halalas = Math.round(parseFloat(normalized) * 100);
+    return halalas > 0 ? halalas : null;
+  }
+
+  function maybeNotifyThreshold(status, percentage) {
+    if (status === lastAlertStatus) return;
+    lastAlertStatus = status;
+    if (status === "safe") return;
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+
+    const title = status === "exceeded" ? "ريالي: تجاوز الحد اليومي" : "ريالي: تنبيه قرب الحد اليومي";
+    const body =
+      status === "exceeded"
+        ? `بلغ المصروف إلى الآن ${percentage}% من الحد اليومي.`
+        : `بلغ المصروف إلى الآن ${percentage}% من الحد اليومي.`;
+    new Notification(title, { body });
+  }
+
+  function renderCategories(categories) {
+    categoryPillsEl.innerHTML = "";
+    if (!categories.length) return;
+    if (!selectedCategoryId || !categories.some((c) => c.id === selectedCategoryId)) {
+      selectedCategoryId = categories[0].id;
+    }
+    categories.forEach((cat) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pill-btn" + (cat.id === selectedCategoryId ? " active" : "");
+      btn.textContent = cat.name;
+      btn.addEventListener("click", () => {
+        selectedCategoryId = cat.id;
+        renderCategories(categories);
+      });
+      categoryPillsEl.appendChild(btn);
+    });
+  }
+
+  function renderTodayExpenses(expenses) {
+    todayExpensesListEl.innerHTML = "";
+    todayExpensesEmptyEl.classList.toggle("hidden", expenses.length > 0);
+    expenses.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "expense-item";
+      const timePart = (item.spent_at || "").slice(11, 16);
+      li.innerHTML = `
+        <div class="expense-meta">
+          <span class="expense-cat">${item.category_name}</span>
+          <span class="expense-sub">${item.payment_method} • <span class="num">${timePart}</span></span>
+        </div>
+        <span class="expense-amt num">${formatHalalas(item.amount_halalas)} ريال</span>
+      `;
+      todayExpensesListEl.appendChild(li);
+    });
+  }
+
+  async function loadDailyStatus() {
+    try {
+      const data = await api("/api/daily-status");
+      spentTodayEl.textContent = formatHalalas(data.spent_today_halalas);
+      dailyLimitEl.textContent = formatHalalas(data.daily_limit_halalas);
+      limitPctEl.textContent = `${data.percentage}%`;
+
+      const clampedWidth = Math.min(100, Math.max(0, data.percentage));
+      progressBarEl.style.width = `${clampedWidth}%`;
+      progressBarEl.className = `progress-bar ${data.status}`;
+
+      if (data.status === "near_limit") {
+        alertBadgeEl.textContent = "تنبيه قرب الحد (80%+)";
+        alertBadgeEl.className = "alert-badge near_limit";
+      } else if (data.status === "exceeded") {
+        alertBadgeEl.textContent = "تجاوز الحد (100%+)";
+        alertBadgeEl.className = "alert-badge exceeded";
+      } else {
+        alertBadgeEl.className = "alert-badge hidden";
+      }
+
+      maybeNotifyThreshold(data.status, data.percentage);
+      renderCategories(data.categories || []);
+      renderTodayExpenses(data.today_expenses || []);
+    } catch {
+      // Ignore if session expired
+    }
+  }
+
+  paymentPillsEl.querySelectorAll(".pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      selectedPaymentMethod = btn.dataset.method;
+      paymentPillsEl.querySelectorAll(".pill-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+    });
+  });
+
+  btnToggleDatetime.addEventListener("click", () => {
+    manualDatetimeWrap.classList.toggle("hidden");
+  });
+
+  quickEntryForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    expenseErrorEl.classList.add("hidden");
+    expenseSuccessEl.classList.add("hidden");
+
+    const amountHalalas = parseSarToHalalas(expenseAmountInput.value);
+    if (!amountHalalas) {
+      expenseErrorEl.textContent = "أدخل مبلغاً صحيحاً بالريال (مثال: 25.50)";
+      expenseErrorEl.classList.remove("hidden");
+      return;
+    }
+
+    const payload = {
+      amount_halalas: amountHalalas,
+      category_id: selectedCategoryId,
+      payment_method: selectedPaymentMethod,
+    };
+    if (!manualDatetimeWrap.classList.contains("hidden") && expenseSpentAtInput.value) {
+      payload.spent_at = expenseSpentAtInput.value;
+    }
+
+    try {
+      await api("/api/expenses", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      expenseAmountInput.value = "";
+      expenseSuccessEl.textContent = "تم تسجيل المصروف";
+      expenseSuccessEl.classList.remove("hidden");
+      await loadDailyStatus();
+    } catch (err) {
+      expenseErrorEl.textContent = err.message;
+      expenseErrorEl.classList.remove("hidden");
+    }
+  });
+
+  btnEditLimit.addEventListener("click", () => {
+    limitErrorEl.classList.add("hidden");
+    newDailyLimitInput.value = dailyLimitEl.textContent;
+    limitModal.classList.remove("hidden");
+  });
+
+  btnCloseLimit.addEventListener("click", () => {
+    limitModal.classList.add("hidden");
+  });
+
+  limitForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    limitErrorEl.classList.add("hidden");
+    const limitHalalas = parseSarToHalalas(newDailyLimitInput.value);
+    if (!limitHalalas) {
+      limitErrorEl.textContent = "أدخل حداً يومياً صحيحاً بالريال";
+      limitErrorEl.classList.remove("hidden");
+      return;
+    }
+    try {
+      await api("/api/daily-limit", {
+        method: "PUT",
+        body: JSON.stringify({ daily_limit_halalas: limitHalalas }),
+      });
+      limitModal.classList.add("hidden");
+      await loadDailyStatus();
+    } catch (err) {
+      limitErrorEl.textContent = err.message;
+      limitErrorEl.classList.remove("hidden");
+    }
+  });
+
+  document.querySelectorAll(".bottom-nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll(".bottom-nav-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.querySelectorAll(".tab-panel").forEach((panel) => {
+        panel.classList.toggle("hidden", panel.id !== `tab-panel-${target}`);
+      });
+    });
+  });
 })();
