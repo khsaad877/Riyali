@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ريالي — إدارة المصروفات الشخصية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Markazi+Text:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-container">
+    <!-- Auth View -->
+    <section id="auth-view" class="auth-view hidden">
+      <div class="auth-card">
+        <div class="brand-header">
+          <div class="logo-badge">
+            <img src="/static/logo.png" alt="شعار ريالي" class="logo-img" />
+          </div>
+          <h1 class="brand-title">ريالي</h1>
+          <p class="brand-subtitle">متابعة مصروفاتك اليومية بالريال السعودي</p>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+          <button id="tab-login" class="tab-btn active" type="button" data-mode="login">تسجيل الدخول</button>
+          <button id="tab-register" class="tab-btn" type="button" data-mode="register">حساب جديد</button>
+        </div>
+
+        <form id="auth-form" class="auth-form">
+          <div class="form-group">
+            <label for="auth-username">اسم المستخدم</label>
+            <input id="auth-username" name="username" type="text" autocomplete="username" required />
+          </div>
+          <div class="form-group">
+            <label for="auth-password">كلمة المرور</label>
+            <input id="auth-password" name="password" type="password" autocomplete="current-password" required />
+          </div>
+          <p id="auth-error" class="error-msg hidden" role="alert"></p>
+          <button id="auth-submit" type="submit" class="btn-primary">دخول</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Authenticated App Shell -->
+    <section id="home-view" class="home-view hidden">
+      <header class="app-header">
+        <div class="header-brand">
+          <div class="logo-badge logo-badge-sm">
+            <img src="/static/logo.png" alt="شعار ريالي" class="logo-img" />
+          </div>
+          <div>
+            <h1 class="header-title">ريالي</h1>
+            <p class="header-user">مرحباً، <span id="header-username"></span></p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="btn-open-password" type="button" class="btn-secondary">تغيير كلمة المرور</button>
+          <button id="btn-logout" type="button" class="btn-outline">تسجيل الخروج</button>
+        </div>
+      </header>
+
+      <main class="shell-main">
+        <div class="welcome-card">
+          <h2>أهلاً بك في ريالي</h2>
+          <p>تم إعداد حسابك بنجاح بحد يومي مبدئي <span class="num">200.00</span> ريال.</p>
+        </div>
+      </main>
+    </section>
+
+    <!-- Change Password Modal -->
+    <div id="password-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>تغيير كلمة المرور</h2>
+          <button id="btn-close-password" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
+        </div>
+        <form id="password-form" class="auth-form">
+          <div class="form-group">
+            <label for="current-password">كلمة المرور الحالية</label>
+            <input id="current-password" type="password" required />
+          </div>
+          <div class="form-group">
+            <label for="new-password">كلمة المرور الجديدة</label>
+            <input id="new-password" type="password" required />
+          </div>
+          <p id="password-error" class="error-msg hidden" role="alert"></p>
+          <p id="password-success" class="success-msg hidden"></p>
+          <button type="submit" class="btn-primary">حفظ كلمة المرور</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
