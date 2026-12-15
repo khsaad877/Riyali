@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ريالي — إدارة المصروفات الشخصية</title>
+  <meta name="theme-color" content="#221BFB" />
+  <link rel="manifest" href="/static/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Markazi+Text:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div id="app" class="app-container">
+    <!-- Home App Shell -->
+    <section id="home-view" class="home-view">
+      <header class="app-header">
+        <div class="header-brand">
+          <div class="logo-badge logo-badge-sm">
+            <img src="/static/logo.png" alt="شعار ريالي" class="logo-img" />
+          </div>
+          <div>
+            <h1 class="header-title">ريالي</h1>
+            <p class="header-user">مرحباً، <span id="header-username"></span></p>
+          </div>
+        </div>
+        <div class="header-avg">
+          <span class="header-avg-label">متوسط الصرف اليومي</span>
+          <strong class="num"><span id="header-daily-average">0.00</span> ريال</strong>
+        </div>
+        <div class="header-actions">
+          <select id="theme-select" class="btn-secondary" aria-label="اختيار الثيم">
+            <option value="rajhi">الافتراضي (الراجحي)</option>
+            <option value="500">500 ريال</option>
+            <option value="100">100 ريال</option>
+            <option value="50">50 ريال</option>
+            <option value="10">10 ريال</option>
+            <option value="5">5 ريال</option>
+          </select>
+          <button id="btn-dark-mode" type="button" class="btn-secondary" aria-pressed="false">الوضع الداكن</button>
+        </div>
+      </header>
+
+      <main class="shell-main">
+        <!-- Tab: Home -->
+        <div id="tab-panel-home" class="tab-panel">
+          <!-- Daily Limit & Spent Today Card -->
+          <section id="daily-status-card" class="card status-card">
+            <div class="status-header">
+              <div>
+                <span class="card-label">المصروف إلى الآن</span>
+                <div class="status-amounts">
+                  <span id="spent-today-amount" class="num amount-lg">0.00</span>
+                  <span class="currency">ريال</span>
+                  <span class="limit-sep">/</span>
+                  <span id="daily-limit-amount" class="num amount-sm">200.00</span>
+                  <span class="currency-sm">ريال</span>
+                </div>
+              </div>
+              <button id="btn-edit-limit" type="button" class="btn-secondary btn-sm">تعديل الحد</button>
+            </div>
+
+            <div class="progress-track" aria-label="نسبة الصرف اليومي">
+              <div id="limit-progress-bar" class="progress-bar safe" style="width: 0%"></div>
+            </div>
+
+            <div class="status-footer">
+              <span id="limit-percentage" class="num status-pct">0%</span>
+              <span id="limit-alert-badge" class="alert-badge hidden"></span>
+            </div>
+          </section>
+
+          <!-- Quick Entry Card -->
+          <section class="card quick-entry-card">
+            <h2 class="card-title">كم صرفت الآن؟</h2>
+            <form id="quick-entry-form" class="quick-entry-form">
+              <div class="form-group amount-group">
+                <label for="expense-amount">المبلغ (بالريال)</label>
+                <div class="amount-input-wrap">
+                  <input
+                    id="expense-amount"
+                    type="text"
+                    inputmode="decimal"
+                    placeholder="0.00"
+                    class="num amount-input"
+                    required
+                  />
+                  <span class="input-suffix">ريال</span>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <div class="label-row">
+                  <label>التصنيف</label>
+                  <button id="btn-add-category" type="button" class="btn-link">+ تصنيف</button>
+                </div>
+                <div id="category-pills" class="pills-grid" role="radiogroup" aria-label="التصنيف"></div>
+              </div>
+
+              <div class="form-group">
+                <label>طريقة الدفع</label>
+                <div id="payment-pills" class="pills-row" role="radiogroup" aria-label="طريقة الدفع">
+                  <button type="button" class="pill-btn active" data-method="بطاقة">بطاقة</button>
+                  <button type="button" class="pill-btn" data-method="كاش">كاش</button>
+                  <button type="button" class="pill-btn" data-method="تحويل">تحويل</button>
+                </div>
+              </div>
+
+              <div class="timestamp-row">
+                <span class="timestamp-hint">الوقت: <span id="auto-time-label">الآن (تلقائي)</span></span>
+                <button id="btn-toggle-datetime" type="button" class="btn-link">تعديل التاريخ والوقت</button>
+              </div>
+
+              <div id="manual-datetime-wrap" class="form-group hidden">
+                <label for="expense-spent-at">تاريخ ووقت المصروف</label>
+                <input id="expense-spent-at" type="datetime-local" class="num" />
+              </div>
+
+              <div class="form-group">
+                <label for="expense-receipt">صورة الفاتورة (اختياري)</label>
+                <input id="expense-receipt" type="file" accept="image/*" capture="environment" class="file-input" />
+              </div>
+
+              <p id="expense-error" class="error-msg hidden" role="alert"></p>
+              <p id="expense-success" class="success-msg hidden"></p>
+              <button type="submit" class="btn-primary">تسجيل المصروف</button>
+            </form>
+          </section>
+
+          <!-- Today's Expenses List -->
+          <section class="card">
+            <div class="card-header-row">
+              <h2 class="card-title">مصروفات اليوم</h2>
+              <label class="filter-toggle">
+                <input id="filter-receipts-only" type="checkbox" />
+                <span>الفواتير فقط</span>
+              </label>
+            </div>
+            <ul id="today-expenses-list" class="expenses-list"></ul>
+            <p id="today-expenses-empty" class="empty-hint">لا توجد مصروفات مسجلة اليوم.</p>
+          </section>
+        </div>
+
+        <!-- Tab: Past Days -->
+        <div id="tab-panel-history" class="tab-panel hidden">
+          <div class="card">
+            <h2 class="card-title">الأيام السابقة</h2>
+            <div id="past-days-list" class="past-days-list"></div>
+            <p id="past-days-empty" class="empty-hint">لا توجد أيام سابقة مسجلة.</p>
+          </div>
+        </div>
+
+        <!-- Tab: Spending Summary -->
+        <div id="tab-panel-summary" class="tab-panel hidden">
+          <div class="card">
+            <h2 class="card-title">ملخص الصرف</h2>
+            <div class="summary-grid">
+              <div class="summary-box">
+                <span class="summary-label">اليوم</span>
+                <strong class="num summary-val"><span id="sum-today">0.00</span> ريال</strong>
+              </div>
+              <div class="summary-box">
+                <span class="summary-label">الشهر الحالي</span>
+                <strong class="num summary-val"><span id="sum-month">0.00</span> ريال</strong>
+              </div>
+              <div class="summary-box">
+                <span class="summary-label">السنة الحالية</span>
+                <strong class="num summary-val"><span id="sum-year">0.00</span> ريال</strong>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h3 class="card-title">توزيع التصنيفات (الشهر الحالي)</h3>
+            <ul id="summary-categories" class="breakdown-list"></ul>
+          </div>
+          <div class="card">
+            <h3 class="card-title">توزيع طرق الدفع (الشهر الحالي)</h3>
+            <ul id="summary-methods" class="breakdown-list"></ul>
+          </div>
+        </div>
+
+        <!-- Tab: Settings -->
+        <div id="tab-panel-settings" class="tab-panel hidden">
+          <div class="card">
+            <h2 class="card-title">إدارة التصنيفات</h2>
+            <form id="add-category-form" class="inline-form">
+              <input id="new-category-name" type="text" placeholder="اسم التصنيف الجديد..." maxlength="40" required />
+              <button type="submit" class="btn-primary btn-sm">إضافة</button>
+            </form>
+            <p id="category-error" class="error-msg hidden" role="alert"></p>
+            <ul id="categories-manage-list" class="categories-manage-list"></ul>
+          </div>
+        </div>
+      </main>
+
+      <!-- Variant B Bottom Navigation -->
+      <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+        <button type="button" class="bottom-nav-btn active" data-tab="home">الرئيسية</button>
+        <button type="button" class="bottom-nav-btn" data-tab="history">الأيام السابقة</button>
+        <button type="button" class="bottom-nav-btn" data-tab="summary">الملخص</button>
+        <button type="button" class="bottom-nav-btn" data-tab="settings">الإعدادات</button>
+      </nav>
+    </section>
+
+    <!-- Edit Daily Limit Modal -->
+    <div id="limit-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>تعديل الحد اليومي</h2>
+          <button id="btn-close-limit" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
+        </div>
+        <form id="limit-form" class="auth-form">
+          <div class="form-group">
+            <label for="new-daily-limit">الحد اليومي الجديد (ريال)</label>
+            <input id="new-daily-limit" type="text" inputmode="decimal" class="num" placeholder="200.00" required />
+            <small class="field-hint">يسري التعديل من اليوم فصاعداً ولا يغيّر تقييم الأيام السابقة.</small>
+          </div>
+          <p id="limit-error" class="error-msg hidden" role="alert"></p>
+          <button type="submit" class="btn-primary">حفظ الحد اليومي</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Edit Expense Modal -->
+    <div id="edit-expense-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>تعديل المصروف</h2>
+          <button id="btn-close-edit-expense" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
+        </div>
+        <form id="edit-expense-form" class="auth-form">
+          <input id="edit-expense-id" type="hidden" />
+          <div class="form-group">
+            <label for="edit-expense-amount">المبلغ (ريال)</label>
+            <input id="edit-expense-amount" type="text" inputmode="decimal" class="num" required />
+          </div>
+          <div class="form-group">
+            <label for="edit-expense-category">التصنيف</label>
+            <select id="edit-expense-category" required></select>
+          </div>
+          <div class="form-group">
+            <label for="edit-expense-method">طريقة الدفع</label>
+            <select id="edit-expense-method" required>
+              <option value="بطاقة">بطاقة</option>
+              <option value="كاش">كاش</option>
+              <option value="تحويل">تحويل</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-expense-receipt">استبدال / إرفاق الفاتورة (اختياري)</label>
+            <input id="edit-expense-receipt" type="file" accept="image/*" capture="environment" class="file-input" />
+            <button id="btn-delete-edit-receipt" type="button" class="btn-link danger hidden">حذف الفاتورة الحالية</button>
+          </div>
+          <p id="edit-expense-error" class="error-msg hidden" role="alert"></p>
+          <button type="submit" class="btn-primary">حفظ التعديل</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Receipt Viewer Modal -->
+    <div id="receipt-viewer-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-card receipt-modal-card">
+        <div class="modal-header">
+          <h2>صورة الفاتورة</h2>
+          <button id="btn-close-receipt-viewer" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
+        </div>
+        <div class="receipt-viewer-body">
+          <img id="receipt-viewer-img" src="" alt="صورة الفاتورة" class="receipt-viewer-img" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/static/sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
