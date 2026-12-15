@@ -2,17 +2,207 @@
   const homeView = document.getElementById("home-view");
   const headerUsername = document.getElementById("header-username");
 
-  async function api(path, options = {}) {
-    const resp = await fetch(path, {
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      ...options,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data.error || "حدث خطأ غير متوقع");
+  const LOCAL_KEY = "riyali_local_store_v1";
+  const DEFAULT_CATS = ["تحويل", "سوبرماركت", "أكل", "ترفيه", "مواصلات", "فواتير", "تسوق", "أخرى"];
+
+  function getLocalStore() {
+    const raw = localStorage.getItem(LOCAL_KEY);
+    if (raw) {
+      try { return JSON.parse(raw); } catch {}
     }
-    return data;
+    const today = new Date().toISOString().slice(0, 10);
+    const initStore = {
+      user: { id: 1, username: "ريالي", theme: "rajhi", dark_mode: false },
+      daily_limits: [{ effective_date: today, daily_limit_halalas: 20000 }],
+      categories: DEFAULT_CATS.map((name, i) => ({ id: i + 1, name, is_default: true })),
+      expenses: [],
+      nextExpenseId: 1,
+      nextCategoryId: DEFAULT_CATS.length + 1,
+    };
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(initStore));
+    return initStore;
+  }
+
+  function saveLocalStore(store) {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(store));
+  }
+
+  function effectiveLimitFor(store, dayStr) {
+    const sorted = [...store.daily_limits].sort((a, b) => a.effective_date.localeCompare(b.effective_date));
+    let limit = 20000;
+    for (const row of sorted) {
+      if (row.effective_date <= dayStr) limit = row.daily_limit_halalas;
+    }
+    return limit;
+  }
+
+  function limitStatus(spent, limit) {
+    const pct = limit > 0 ? Math.round((spent / limit) * 100) : 100;
+    const status = pct >= 100 ? "exceeded" : pct >= 80 ? "near_limit" : "safe";
+    return { pct, status };
+  }
+
+  function localApi(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const body = options.body ? JSON.parse(options.body) : {};
+    const store = getLocalStore();
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (path === "/api/auth/me") return { user: store.user };
+    if (path === "/api/preferences" && method === "PUT") {
+      store.user.theme = body.theme || "rajhi";
+      store.user.dark_mode = Boolean(body.dark_mode);
+      saveLocalStore(store);
+      return { user: store.user };
+    }
+    if (path.startsWith("/api/daily-status")) {
+      const todayExps = store.expenses.filter((e) => e.spent_at.slice(0, 10) === today);
+      const spent = todayExps.reduce((s, e) => s + e.amount_halalas, 0);
+      const limit = effectiveLimitFor(store, today);
+      const { pct, status } = limitStatus(spent, limit);
+      return {
+        date: today,
+        spent_today_halalas: spent,
+        daily_limit_halalas: limit,
+        percentage: pct,
+        status,
+        today_expenses: todayExps,
+        categories: store.categories,
+      };
+    }
+    if (path === "/api/daily-limit" && method === "PUT") {
+      const val = Number(body.daily_limit_halalas);
+      const idx = store.daily_limits.findIndex((d) => d.effective_date === today);
+      if (idx >= 0) store.daily_limits[idx].daily_limit_halalas = val;
+      else store.daily_limits.push({ effective_date: today, daily_limit_halalas: val });
+      saveLocalStore(store);
+      return { daily_limit_halalas: val };
+    }
+    if (path === "/api/expenses" && method === "POST") {
+      const cat = store.categories.find((c) => c.id === Number(body.category_id)) || store.categories[0];
+      const exp = {
+        id: store.nextExpenseId++,
+        amount_halalas: Number(body.amount_halalas),
+        category_id: cat.id,
+        category_name: cat.name,
+        payment_method: body.payment_method || "كاش",
+        spent_at: body.spent_at || new Date().toISOString().slice(0, 19),
+        has_receipt: false,
+        receipt_url: null,
+      };
+      store.expenses.unshift(exp);
+      saveLocalStore(store);
+      return { expense: exp };
+    }
+    if (path.startsWith("/api/expenses/") && path.endsWith("/receipt")) {
+      const id = Number(path.split("/")[3]);
+      const exp = store.expenses.find((e) => e.id === id);
+      if (exp) {
+        if (method === "POST") {
+          exp.has_receipt = true;
+          exp.receipt_url = `data:image/png;base64,${body.data_base64 || ""}`;
+        } else if (method === "DELETE") {
+          exp.has_receipt = false;
+          exp.receipt_url = null;
+        }
+        saveLocalStore(store);
+      }
+      return { ok: true };
+    }
+    if (path.startsWith("/api/expenses/")) {
+      const id = Number(path.split("/")[3]);
+      if (method === "PUT") {
+        const exp = store.expenses.find((e) => e.id === id);
+        if (exp) {
+          if (body.amount_halalas) exp.amount_halalas = Number(body.amount_halalas);
+          if (body.category_id) {
+            const cat = store.categories.find((c) => c.id === Number(body.category_id));
+            if (cat) { exp.category_id = cat.id; exp.category_name = cat.name; }
+          }
+          if (body.payment_method) exp.payment_method = body.payment_method;
+          if (body.spent_at) exp.spent_at = body.spent_at;
+          saveLocalStore(store);
+        }
+        return { expense: exp };
+      }
+      if (method === "DELETE") {
+        store.expenses = store.expenses.filter((e) => e.id !== id);
+        saveLocalStore(store);
+        return { ok: true };
+      }
+    }
+    if (path === "/api/categories") {
+      if (method === "GET") return { categories: store.categories };
+      if (method === "POST") {
+        const cat = { id: store.nextCategoryId++, name: body.name, is_default: false };
+        store.categories.push(cat);
+        saveLocalStore(store);
+        return { category: cat };
+      }
+    }
+    if (path.startsWith("/api/categories/") && method === "DELETE") {
+      const id = Number(path.split("/")[3]);
+      store.categories = store.categories.filter((c) => c.id !== id || c.is_default);
+      saveLocalStore(store);
+      return { ok: true };
+    }
+    if (path.startsWith("/api/summaries")) {
+      const ym = today.slice(0, 7);
+      const y = today.slice(0, 4);
+      const todayTotal = store.expenses.filter((e) => e.spent_at.slice(0, 10) === today).reduce((s, e) => s + e.amount_halalas, 0);
+      const monthExps = store.expenses.filter((e) => e.spent_at.slice(0, 7) === ym);
+      const monthTotal = monthExps.reduce((s, e) => s + e.amount_halalas, 0);
+      const yearTotal = store.expenses.filter((e) => e.spent_at.slice(0, 4) === y).reduce((s, e) => s + e.amount_halalas, 0);
+      const activeDays = new Set(monthExps.map((e) => e.spent_at.slice(0, 10))).size;
+      return {
+        daily_average_halalas: activeDays ? Math.round(monthTotal / activeDays) : 0,
+        today_total_halalas: todayTotal,
+        month_total_halalas: monthTotal,
+        year_total_halalas: yearTotal,
+        by_category: [],
+        by_payment_method: [],
+      };
+    }
+    if (path.startsWith("/api/past-days")) {
+      const byDay = {};
+      for (const e of store.expenses) {
+        const d = e.spent_at.slice(0, 10);
+        if (d < today) {
+          byDay[d] = byDay[d] || [];
+          byDay[d].push(e);
+        }
+      }
+      const days = Object.keys(byDay).sort().reverse().map((d) => {
+        const total = byDay[d].reduce((s, e) => s + e.amount_halalas, 0);
+        const limit = effectiveLimitFor(store, d);
+        return { date: d, total_halalas: total, daily_limit_halalas: limit, status: limitStatus(total, limit).status, items: byDay[d] };
+      });
+      return { days };
+    }
+    return {};
+  }
+
+  async function api(path, options = {}) {
+    try {
+      const resp = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        ...options,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status >= 404) {
+        return localApi(path, options);
+      }
+      if (!resp.ok) {
+        throw new Error(data.error || "حدث خطأ غير متوقع");
+      }
+      return data;
+    } catch (err) {
+      if (err instanceof TypeError || err.message.includes("Failed to fetch")) {
+        return localApi(path, options);
+      }
+      throw err;
+    }
   }
 
   function showHome(user) {
@@ -31,8 +221,6 @@
       showHome({ username: "ريالي" });
     }
   }
-
-  init();
 
   // --- Quick Entry, Daily Limit & Bottom Nav ---
   const spentTodayEl = document.getElementById("spent-today-amount");
@@ -590,4 +778,5 @@
       }
     })
     .catch(() => {});
+  init();
 })();
