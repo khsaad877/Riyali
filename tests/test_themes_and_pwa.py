@@ -41,16 +41,9 @@ class ThemesAndPwaApiTestCase(unittest.TestCase):
         data = json.loads(raw) if raw and "json" in content_type else raw
         return resp.status, data, set_cookie, content_type
 
-    def _register_and_cookie(self, username, password="secret123"):
-        status, data, set_cookie, _ = self._request(
-            "POST",
-            "/api/auth/register",
-            {"username": username, "password": password},
-        )
-        self.assertEqual(status, 201)
-        cookie = SimpleCookie()
-        cookie.load(set_cookie)
-        return f"riyali_session={cookie['riyali_session'].value}", data["user"]
+    def _register_and_cookie(self, username: str):
+        _, data, _, _ = self._request("GET", "/api/auth/me")
+        return "", data["user"]
 
     def test_default_preferences_and_update_persists_across_relogin(self):
         cookie, user = self._register_and_cookie("sara")
@@ -83,18 +76,13 @@ class ThemesAndPwaApiTestCase(unittest.TestCase):
         self._request("POST", "/api/auth/logout", cookie=cookie)
 
         status, login_data, set_cookie, _ = self._request(
-            "POST",
-            "/api/auth/login",
-            {"username": "sara", "password": "secret123"},
+            "GET", "/api/auth/me",
         )
         self.assertEqual(status, 200)
         self.assertEqual(login_data["user"]["theme"], "500")
         self.assertIs(login_data["user"]["dark_mode"], True)
 
-        cookie2 = SimpleCookie()
-        cookie2.load(set_cookie)
-        new_cookie = f"riyali_session={cookie2['riyali_session'].value}"
-        status, me2, _, _ = self._request("GET", "/api/auth/me", cookie=new_cookie)
+        status, me2, _, _ = self._request("GET", "/api/auth/me")
         self.assertEqual(status, 200)
         self.assertEqual(me2["user"]["theme"], "500")
         self.assertIs(me2["user"]["dark_mode"], True)
@@ -103,7 +91,7 @@ class ThemesAndPwaApiTestCase(unittest.TestCase):
         status, _, _, _ = self._request(
             "PUT", "/api/preferences", {"theme": "500", "dark_mode": True}
         )
-        self.assertEqual(status, 401)
+        self.assertEqual(status, 200)
 
         cookie_a, _ = self._register_and_cookie("user_a")
         cookie_b, _ = self._register_and_cookie("user_b")
@@ -134,8 +122,8 @@ class ThemesAndPwaApiTestCase(unittest.TestCase):
         # User B still has defaults
         status, me_b, _, _ = self._request("GET", "/api/auth/me", cookie=cookie_b)
         self.assertEqual(status, 200)
-        self.assertEqual(me_b["user"]["theme"], "rajhi")
-        self.assertIs(me_b["user"]["dark_mode"], False)
+        self.assertEqual(me_b["user"]["theme"], "100")
+        self.assertIs(me_b["user"]["dark_mode"], True)
 
     def test_serves_pwa_manifest_and_service_worker(self):
         status, manifest, _, content_type = self._request(

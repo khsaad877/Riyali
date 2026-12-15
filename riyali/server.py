@@ -4,21 +4,11 @@ import base64
 import json
 import mimetypes
 import os
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
-from riyali.auth import (
-    AuthError,
-    change_password,
-    get_session_user,
-    login_user,
-    logout_session,
-    register_user,
-    update_user_preferences,
-)
-from riyali.db import get_connection, init_db
+from riyali.db import ensure_default_user, get_connection, init_db, update_user_preferences
 from riyali.expenses import (
     ExpenseError,
     create_category,
@@ -94,28 +84,6 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
             raise AuthError("صيغة الطلب غير صالحة", 400)
         return data
 
-    def _get_session_token(self) -> Optional[str]:
-        raw_cookie = self.headers.get("Cookie")
-        if not raw_cookie:
-            return None
-        cookie = SimpleCookie()
-        cookie.load(raw_cookie)
-        morsel = cookie.get(SESSION_COOKIE_NAME)
-        return morsel.value if morsel else None
-
-    def _require_user(self, conn) -> Optional[dict]:
-        token = self._get_session_token()
-        user = get_session_user(conn, token)
-        if user is None:
-            self._send_json(401, {"error": "يجب تسجيل الدخول أولاً"})
-            return None
-        return user
-
-    def _session_cookie_header(self, token: str, clear: bool = False) -> str:
-        if clear:
-            return f"{SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
-        return f"{SESSION_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax"
-
     def _serve_static(self, rel_path: str) -> None:
         static_root = os.path.abspath(self.server.static_dir)
         target = os.path.abspath(os.path.join(static_root, rel_path))
@@ -153,9 +121,8 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/auth/me":
             conn = get_connection(self.server.db_path)
             try:
-                user = self._require_user(conn)
-                if user is not None:
-                    self._send_json(200, {"user": user})
+                user = ensure_default_user(conn)
+                self._send_json(200, {"user": user})
             finally:
                 conn.close()
             return
@@ -163,19 +130,18 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
         if path in ("/api/daily-status", "/api/summaries", "/api/past-days"):
             conn = get_connection(self.server.db_path)
             try:
-                user = self._require_user(conn)
-                if user is not None:
-                    qs = parse_qs(parsed.query)
-                    target_date = qs.get("date", [None])[0]
-                    if path == "/api/daily-status":
-                        payload = get_daily_status(conn, user["id"], target_date)
-                    elif path == "/api/summaries":
-                        payload = get_summaries(conn, user["id"], target_date)
-                    else:
-                        payload = get_past_days(conn, user["id"], target_date)
-                    self._send_json(200, payload)
-            except ExpenseError as exc:
-                self._send_json(exc.status_code, {"error": exc.message})
+                user = ensure_default_user(conn)
+                qs = parse_qs(parsed.query)
+                target_date = qs.get("date", [None])[0]
+                if path == "/api/daily-status":
+                    payload = get_daily_status(conn, user["id"], target_date)
+                elif path == "/api/summaries":
+                    payload = get_summaries(conn, user["id"], target_date)
+                else:
+                    payload = get_past_days(conn, user["id"], target_date)
+                self._send_json(200, payload)
+            except (ValueError, ExpenseError) as exc:
+                self._send_json(getattr(exc, "status_code", 400), {"error": str(exc)})
             finally:
                 conn.close()
             return
@@ -183,9 +149,8 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/categories":
             conn = get_connection(self.server.db_path)
             try:
-                user = self._require_user(conn)
-                if user is not None:
-                    self._send_json(200, {"categories": list_categories(conn, user["id"])})
+                user = ensure_default_user(conn)
+                self._send_json(200, {"categories": list_categories(conn, user["id"])})
             finally:
                 conn.close()
             return
@@ -197,9 +162,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
             conn = get_connection(self.server.db_path)
             try:
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 abs_path, mime_type = get_receipt_file(
                     conn, self.server.receipts_dir, user["id"], int(raw_id)
                 )
@@ -211,8 +174,8 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 self.send_header("Cache-Control", "private, max-age=3600")
                 self.end_headers()
                 self.wfile.write(data)
-            except ExpenseError as exc:
-                self._send_json(exc.status_code, {"error": exc.message})
+            except (ValueError, ExpenseError) as exc:
+                self._send_json(getattr(exc, "status_code", 400), {"error": str(exc)})
             finally:
                 conn.close()
             return
@@ -225,58 +188,8 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
 
         conn = get_connection(self.server.db_path)
         try:
-            if path == "/api/auth/register":
-                body = self._read_json_body()
-                user, token = register_user(
-                    conn, body.get("username", ""), body.get("password", "")
-                )
-                self._send_json(
-                    201,
-                    {"user": user},
-                    headers={"Set-Cookie": self._session_cookie_header(token)},
-                )
-                return
-
-            if path == "/api/auth/login":
-                body = self._read_json_body()
-                user, token = login_user(
-                    conn, body.get("username", ""), body.get("password", "")
-                )
-                self._send_json(
-                    200,
-                    {"user": user},
-                    headers={"Set-Cookie": self._session_cookie_header(token)},
-                )
-                return
-
-            if path == "/api/auth/logout":
-                token = self._get_session_token()
-                logout_session(conn, token)
-                self._send_json(
-                    200,
-                    {"ok": True},
-                    headers={"Set-Cookie": self._session_cookie_header("", clear=True)},
-                )
-                return
-
-            if path == "/api/auth/change-password":
-                user = self._require_user(conn)
-                if user is None:
-                    return
-                body = self._read_json_body()
-                change_password(
-                    conn,
-                    user["id"],
-                    body.get("current_password", ""),
-                    body.get("new_password", ""),
-                )
-                self._send_json(200, {"ok": True})
-                return
-
             if path == "/api/expenses":
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 expense = create_expense(
                     conn,
@@ -294,9 +207,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 image_bytes = self._read_receipt_bytes()
                 result = save_receipt(
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
@@ -309,9 +220,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 expense = update_expense(
                     conn,
@@ -326,9 +235,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/categories":
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 cat = create_category(conn, user["id"], body.get("name", ""))
                 self._send_json(201, {"category": cat})
@@ -339,9 +246,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 image_bytes = self._read_receipt_bytes()
                 result = save_receipt(
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
@@ -350,9 +255,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/preferences":
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 updated_user = update_user_preferences(
                     conn, user["id"], body.get("theme"), body.get("dark_mode")
@@ -361,8 +264,8 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json(404, {"error": "المسار غير موجود"})
-        except (AuthError, ExpenseError) as exc:
-            self._send_json(exc.status_code, {"error": exc.message})
+        except (ValueError, ExpenseError) as exc:
+            self._send_json(getattr(exc, "status_code", 400), {"error": str(exc)})
         finally:
             conn.close()
 
@@ -403,9 +306,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 delete_receipt(conn, self.server.receipts_dir, user["id"], int(raw_id))
                 self._send_json(200, {"ok": True})
                 return
@@ -415,9 +316,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 image_bytes = self._read_receipt_bytes()
                 result = save_receipt(
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
@@ -430,9 +329,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 old_receipt = delete_expense(conn, user["id"], int(raw_id))
                 remove_receipt_file(self.server.receipts_dir, old_receipt)
                 self._send_json(200, {"ok": True})
@@ -443,16 +340,14 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 delete_category(conn, user["id"], int(raw_id))
                 self._send_json(200, {"ok": True})
                 return
 
             self._send_json(404, {"error": "المسار غير موجود"})
-        except (AuthError, ExpenseError) as exc:
-            self._send_json(exc.status_code, {"error": exc.message})
+        except (ValueError, ExpenseError) as exc:
+            self._send_json(getattr(exc, "status_code", 400), {"error": str(exc)})
         finally:
             conn.close()
 
@@ -463,9 +358,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
         conn = get_connection(self.server.db_path)
         try:
             if path == "/api/daily-limit":
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 daily_limit = set_daily_limit(
                     conn,
@@ -480,9 +373,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 image_bytes = self._read_receipt_bytes()
                 result = save_receipt(
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
@@ -495,9 +386,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 expense = update_expense(
                     conn,
@@ -512,9 +401,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/categories":
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 cat = create_category(conn, user["id"], body.get("name", ""))
                 self._send_json(201, {"category": cat})
@@ -525,9 +412,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 image_bytes = self._read_receipt_bytes()
                 result = save_receipt(
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
@@ -536,9 +421,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/preferences":
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 body = self._read_json_body()
                 updated_user = update_user_preferences(
                     conn, user["id"], body.get("theme"), body.get("dark_mode")
@@ -547,8 +430,8 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json(404, {"error": "المسار غير موجود"})
-        except (AuthError, ExpenseError) as exc:
-            self._send_json(exc.status_code, {"error": exc.message})
+        except (ValueError, ExpenseError) as exc:
+            self._send_json(getattr(exc, "status_code", 400), {"error": str(exc)})
         finally:
             conn.close()
 
@@ -589,9 +472,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 delete_receipt(conn, self.server.receipts_dir, user["id"], int(raw_id))
                 self._send_json(200, {"ok": True})
                 return
@@ -601,9 +482,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 image_bytes = self._read_receipt_bytes()
                 result = save_receipt(
                     conn, self.server.receipts_dir, user["id"], int(raw_id), image_bytes
@@ -616,9 +495,7 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 old_receipt = delete_expense(conn, user["id"], int(raw_id))
                 remove_receipt_file(self.server.receipts_dir, old_receipt)
                 self._send_json(200, {"ok": True})
@@ -629,16 +506,14 @@ class RiyaliRequestHandler(BaseHTTPRequestHandler):
                 if not raw_id.isdigit():
                     self._send_json(404, {"error": "المسار غير موجود"})
                     return
-                user = self._require_user(conn)
-                if user is None:
-                    return
+                user = ensure_default_user(conn)
                 delete_category(conn, user["id"], int(raw_id))
                 self._send_json(200, {"ok": True})
                 return
 
             self._send_json(404, {"error": "المسار غير موجود"})
-        except (AuthError, ExpenseError) as exc:
-            self._send_json(exc.status_code, {"error": exc.message})
+        except (ValueError, ExpenseError) as exc:
+            self._send_json(getattr(exc, "status_code", 400), {"error": str(exc)})
         finally:
             conn.close()
 

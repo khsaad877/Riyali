@@ -2,7 +2,9 @@
 
 import os
 import sqlite3
+from datetime import date, datetime, timezone
 
+VALID_THEMES = ("rajhi", "500", "100", "50", "10", "5")
 DEFAULT_DAILY_LIMIT_HALALAS = 20000  # 200.00 SAR
 
 DEFAULT_CATEGORIES = (
@@ -104,6 +106,65 @@ def init_db(db_path: str) -> None:
         }
         if "receipt_path" not in cols:
             conn.execute("ALTER TABLE expenses ADD COLUMN receipt_path TEXT")
+        ensure_default_user(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def ensure_default_user(conn: sqlite3.Connection) -> dict:
+    """Return the default single-user profile, creating it if absent."""
+    row = conn.execute(
+        "SELECT id, username, theme, dark_mode FROM users ORDER BY id ASC LIMIT 1"
+    ).fetchone()
+    if row is not None:
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "theme": row["theme"] or "rajhi",
+            "dark_mode": bool(row["dark_mode"]),
+        }
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    today_iso = date.today().isoformat()
+    cur = conn.execute(
+        "INSERT INTO users (username, password_hash, password_salt, theme, dark_mode, created_at) "
+        "VALUES (?, '', '', 'rajhi', 0, ?)",
+        ("ريالي", now_iso),
+    )
+    user_id = cur.lastrowid
+    conn.execute(
+        "INSERT INTO daily_limits (user_id, effective_date, daily_limit_halalas, created_at) VALUES (?, ?, ?, ?)",
+        (user_id, today_iso, DEFAULT_DAILY_LIMIT_HALALAS, now_iso),
+    )
+    for idx, cat_name in enumerate(DEFAULT_CATEGORIES):
+        conn.execute(
+            "INSERT INTO categories (user_id, name, is_default, sort_order) VALUES (?, ?, 1, ?)",
+            (user_id, cat_name, idx),
+        )
+    conn.commit()
+    return {
+        "id": user_id,
+        "username": "ريالي",
+        "theme": "rajhi",
+        "dark_mode": False,
+    }
+
+
+def update_user_preferences(
+    conn: sqlite3.Connection,
+    user_id: int,
+    theme: str,
+    dark_mode: bool,
+) -> dict:
+    """Validate and persist theme and dark_mode preferences."""
+    if theme not in VALID_THEMES:
+        raise ValueError("الثيم غير مدعوم")
+    if not isinstance(dark_mode, bool):
+        raise ValueError("قيمة الوضع الداكن غير صالحة")
+    conn.execute(
+        "UPDATE users SET theme = ?, dark_mode = ? WHERE id = ?",
+        (theme, 1 if dark_mode else 0, user_id),
+    )
+    conn.commit()
+    return ensure_default_user(conn)

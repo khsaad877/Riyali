@@ -14,39 +14,8 @@
 </head>
 <body>
   <div id="app" class="app-container">
-    <!-- Auth View -->
-    <section id="auth-view" class="auth-view hidden">
-      <div class="auth-card">
-        <div class="brand-header">
-          <div class="logo-badge">
-            <img src="/static/logo.png" alt="شعار ريالي" class="logo-img" />
-          </div>
-          <h1 class="brand-title">ريالي</h1>
-          <p class="brand-subtitle">متابعة مصروفاتك اليومية بالريال السعودي</p>
-        </div>
-
-        <div class="auth-tabs" role="tablist">
-          <button id="tab-login" class="tab-btn active" type="button" data-mode="login">تسجيل الدخول</button>
-          <button id="tab-register" class="tab-btn" type="button" data-mode="register">حساب جديد</button>
-        </div>
-
-        <form id="auth-form" class="auth-form">
-          <div class="form-group">
-            <label for="auth-username">اسم المستخدم</label>
-            <input id="auth-username" name="username" type="text" autocomplete="username" required />
-          </div>
-          <div class="form-group">
-            <label for="auth-password">كلمة المرور</label>
-            <input id="auth-password" name="password" type="password" autocomplete="current-password" required />
-          </div>
-          <p id="auth-error" class="error-msg hidden" role="alert"></p>
-          <button id="auth-submit" type="submit" class="btn-primary">دخول</button>
-        </form>
-      </div>
-    </section>
-
-    <!-- Authenticated App Shell -->
-    <section id="home-view" class="home-view hidden">
+    <!-- Home App Shell -->
+    <section id="home-view" class="home-view">
       <header class="app-header">
         <div class="header-brand">
           <div class="logo-badge logo-badge-sm">
@@ -71,8 +40,6 @@
             <option value="5">5 ريال</option>
           </select>
           <button id="btn-dark-mode" type="button" class="btn-secondary" aria-pressed="false">الوضع الداكن</button>
-          <button id="btn-open-password" type="button" class="btn-secondary">تغيير كلمة المرور</button>
-          <button id="btn-logout" type="button" class="btn-outline">تسجيل الخروج</button>
         </div>
       </header>
 
@@ -302,29 +269,6 @@
         <div class="receipt-viewer-body">
           <img id="receipt-viewer-img" src="" alt="صورة الفاتورة" class="receipt-viewer-img" />
         </div>
-      </div>
-    </div>
-
-    <!-- Change Password Modal -->
-    <div id="password-modal" class="modal hidden" role="dialog" aria-modal="true">
-      <div class="modal-card">
-        <div class="modal-header">
-          <h2>تغيير كلمة المرور</h2>
-          <button id="btn-close-password" type="button" class="btn-close" aria-label="إغلاق">&times;</button>
-        </div>
-        <form id="password-form" class="auth-form">
-          <div class="form-group">
-            <label for="current-password">كلمة المرور الحالية</label>
-            <input id="current-password" type="password" required />
-          </div>
-          <div class="form-group">
-            <label for="new-password">كلمة المرور الجديدة</label>
-            <input id="new-password" type="password" required />
-          </div>
-          <p id="password-error" class="error-msg hidden" role="alert"></p>
-          <p id="password-success" class="success-msg hidden"></p>
-          <button type="submit" class="btn-primary">حفظ كلمة المرور</button>
-        </form>
       </div>
     </div>
   </div>
