@@ -1,4 +1,4 @@
-const CACHE_NAME = "riyali-shell-v1";
+const CACHE_NAME = "riyali-shell-v2";
 const SHELL_ASSETS = [
   "/",
   "/static/styles.css",
